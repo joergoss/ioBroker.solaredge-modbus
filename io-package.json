@@ -1,115 +1,124 @@
 {
-    "common": {
-        "name": "solaredge-modbus",
-        "version": "0.6.0",
-        "news": {
-            "0.6.0": {
-                "en": "onUnload now waits for an in-flight poll cycle before closing (the remaining source of \"DB closed\" errors in #2)\nremoved unused Victron-specific helpers from solaredgeUtil",
-                "de": "onUnload wartet jetzt auf einen laufenden Abfragezyklus vor dem Schliessen (die verbleibende Ursache der \"DB closed\"-Fehler in #2)\nUngenutzte Victron-Hilfsfunktionen aus solaredgeUtil entfernt"
-            },
-            "0.5.0": {
-                "en": "meets the ioBroker repository requirements (official repochecker): current js-controller and admin dependencies, framework timers, compact-mode safe, node 26 in CI, trusted publishing for npm, release tooling, complete i18n files, dependabot hardening",
-                "de": "Erfuellt die ioBroker-Vorgaben (offizieller Repochecker): aktuelle js-controller- und admin-Abhaengigkeiten, Framework-Timer, compact-mode-sicher, Node 26 in der CI, Trusted Publishing fuer npm, Release-Werkzeuge, vollstaendige i18n-Dateien, Dependabot-Haertung"
-            },
-            "0.4.2": {
-                "en": "fix remote_control_command_timeout word order (uint32sw) for read and write - a 3600 s timeout was shown as 235929600\nfull audit against official SolarEdge documents: all 41 inverter registers match technical note 3.3, meter map without type deviations",
-                "de": "Fix: remote_control_command_timeout mit korrekter Wortreihenfolge (uint32sw) beim Lesen und Schreiben - ein 3600-s-Timeout wurde als 235929600 angezeigt\nKompletter Abgleich mit den offiziellen SolarEdge-Dokumenten: alle 41 Inverter-Register stimmen mit Technical Note 3.3 ueberein, Meter-Map ohne Typabweichungen"
-            },
-            "0.4.1": {
-                "en": "fix: write every state once after the first poll, including values that are 0 from the start (they stayed empty before)",
-                "de": "Fix: nach dem ersten Abfragezyklus alle Datenpunkte einmal schreiben, auch wenn sie von Anfang an 0 sind (blieben bisher leer)"
-            },
-            "0.4.0": {
-                "en": "deep audit with address-by-address comparison against an independent implementation\nnew states: full meter identification (option, version, serial, address, DID, block length), battery sunspec DID and event logs\nfix 64 bit writes (javascript shift no-op); write path now covered by a modbus test server",
-                "de": "Tiefen-Audit mit adressweisem Vergleich gegen eine unabhaengige Implementierung\nNeue Datenpunkte: vollstaendige Meter-Identifikation (Option, Version, Seriennummer, Adresse, DID, Blocklaenge), Batterie-SunSpec-DID und Ereignis-Logs\n64-bit-Schreiben korrigiert (JavaScript-Shift war ein No-Op); Schreibpfad jetzt durch einen Modbus-Testserver abgedeckt"
-            },
-            "0.3.0": {
-                "en": "admin UI migrated to JSON config with validation, help texts and German/English translations\ntoolchain: typescript 5.9, eslint 9 flat config, adapter-core 3.4.3, jsmodbus 5, @types/node 22\nunused generator dependencies removed; CI actions updated",
-                "de": "Admin-Oberflaeche auf JSON Config migriert, mit Validierung, Hilfetexten und deutscher/englischer Uebersetzung\nWerkzeugkette: TypeScript 5.9, ESLint 9 Flat Config, adapter-core 3.4.3, jsmodbus 5, @types/node 22\nUngenutzte Generator-Abhaengigkeiten entfernt; CI-Aktionen aktualisiert"
-            },
-            "0.2.0": {
-                "en": "battery status text mapping incl. 10 = Power Saving (#11)\noptional export control block 0xF700 (#12)\nperiodic re-detection of meters/batteries (redetect_interval_minutes)\ndocument that BYD/LG lifetime counters are unreliable at the source (#10)",
-                "de": "Batterie-Status als Klartext, inkl. 10 = Power Saving (#11)\noptionaler Export-Control-Block 0xF700 (#12)\nperiodische Wieder-Erkennung von Metern/Batterien (redetect_interval_minutes)\nDokumentiert: BYD/LG-Lifetime-Zaehler sind an der Quelle unzuverlaessig (#10)"
-            }
-        },
-        "titleLang": {
-            "en": "solaredge-modbus",
-            "de": "solaredge-modbus",
-            "ru": "Solaredge-Modbus",
-            "pt": "modbus solaredge",
-            "nl": "solaredge-modbus",
-            "fr": "solaredge-modbus",
-            "it": "solaredge-modbus",
-            "es": "solaredge-modbus",
-            "pl": "solaredge-modbus",
-            "zh-cn": "solaredge-modbus",
-            "uk": "solaredge-modbus"
-        },
-        "desc": {
-            "en": "solaredge-modbus adapter",
-            "de": "Solaredge-Modbus-Adapter",
-            "ru": "адаптер Solaredge-Modbus",
-            "pt": "adaptador modbus solaredge",
-            "nl": "solaredge-modbus-adapter",
-            "fr": "adaptateur solaredge-modbus",
-            "it": "adattatore solaredge-modbus",
-            "es": "adaptador solaredge-modbus",
-            "pl": "adapter solaredge-modbus",
-            "zh-cn": "solaredge-modbus 适配器",
-            "uk": "Отримання даних з інвертора SolarEdge через Modbus TCP"
-        },
-        "authors": [
-            "joergoss <joerg.oss@gmx.de>"
-        ],
-        "keywords": [
-            "solaredge modbus"
-        ],
-        "licenseInformation": {
-            "type": "free",
-            "license": "MIT"
-        },
-        "platform": "Javascript/Node.js",
-        "icon": "solaredge-modbus.png",
-        "enabled": true,
-        "extIcon": "https://raw.githubusercontent.com/joergoss/ioBroker.solaredge-modbus/master/admin/solaredge-modbus.png",
-        "readme": "https://github.com/joergoss/ioBroker.solaredge-modbus/blob/master/README.md",
-        "loglevel": "info",
-        "mode": "daemon",
-        "type": "energy",
-        "tier": 3,
-        "compact": true,
-        "connectionType": "local",
-        "dataSource": "poll",
-        "dependencies": [
-            {
-                "js-controller": ">=6.0.11"
-            }
-        ],
-        "adminUI": {
-            "config": "json"
-        },
-        "globalDependencies": [
-            {
-                "admin": ">=7.6.20"
-            }
-        ]
+  "common": {
+    "name": "solaredge-modbus",
+    "version": "0.6.1",
+    "news": {
+      "0.6.1": {
+        "en": "add correctly spelled `control.remote_control_discharge_limit`; keep `control.remote_control_dicharge_limit` as a deprecated read/write alias (#27)",
+        "de": "korrekt `control.remote_control_discharge_limit` hinzufügen; `control.remote_control_dicharge_limit` als veralteten Lese-/Schreib-Alias behalten (#27)",
+        "ru": "добавьте правильно написанный `control.remote_control_discharge_limit`; оставьте `control.remote_control_dicharge_limit` в качестве устаревшего псевдонима для чтения/записи (#27)",
+        "pt": "adicione `control.remote_control_discharge_limit`; mantenha `control.remote_control_dicharge_limit` como alias obsoleto (#27)",
+        "nl": "voeg de correct gespelde `control.remote_control_discharge_limit` toe; bewaar `control.remote_control_dicharge_limit` als een verouderde lees-/schrijfalias (#27)",
+        "fr": "ajouter « control.remote_control_discharge_limit » correctement orthographié ; garder « control.remote_control_dicharge_limit » comme alias de lecture/écriture obsolète (#27)",
+        "it": "aggiungere `control.remote_control_discharge_limit` scritto correttamente; mantenere `control.remote_control_dicharge_limit` come alias di lettura/scrittura obsoleto (#27)",
+        "es": "añadir `control.remote_control_discharge_limit` correctamente deletreado; mantener `control.remote_control_dicharge_limit` como alias de lectura/escritura obsoleto (#27)",
+        "pl": "dodaj poprawnie napisane `control.remote_control_discharge_limit`; zachowaj `control.remote_control_dicharge_limit` jako przestarzały alias odczytu/zapisu (#27)",
+        "uk": "додати правильно написаний `control.remote_control_discharge_limit`; зберегти `control.remote_control_dicharge_limit` як застарілий псевдонім для читання/запису (#27)",
+        "zh-cn": "添加拼写正确的 “control.remote_control_discharge_limit”；保留 “control.remote_control_dicharge_limit” 作为已弃用的读/写别名 (#27)"
+      },
+      "0.6.0": {
+        "en": "onUnload now waits for an in-flight poll cycle before closing (the remaining source of \"DB closed\" errors in #2)\nremoved unused Victron-specific helpers from solaredgeUtil",
+        "de": "onUnload wartet jetzt auf einen laufenden Abfragezyklus vor dem Schliessen (die verbleibende Ursache der \"DB closed\"-Fehler in #2)\nUngenutzte Victron-Hilfsfunktionen aus solaredgeUtil entfernt"
+      },
+      "0.5.0": {
+        "en": "meets the ioBroker repository requirements (official repochecker): current js-controller and admin dependencies, framework timers, compact-mode safe, node 26 in CI, trusted publishing for npm, release tooling, complete i18n files, dependabot hardening",
+        "de": "Erfuellt die ioBroker-Vorgaben (offizieller Repochecker): aktuelle js-controller- und admin-Abhaengigkeiten, Framework-Timer, compact-mode-sicher, Node 26 in der CI, Trusted Publishing fuer npm, Release-Werkzeuge, vollstaendige i18n-Dateien, Dependabot-Haertung"
+      },
+      "0.4.2": {
+        "en": "fix remote_control_command_timeout word order (uint32sw) for read and write - a 3600 s timeout was shown as 235929600\nfull audit against official SolarEdge documents: all 41 inverter registers match technical note 3.3, meter map without type deviations",
+        "de": "Fix: remote_control_command_timeout mit korrekter Wortreihenfolge (uint32sw) beim Lesen und Schreiben - ein 3600-s-Timeout wurde als 235929600 angezeigt\nKompletter Abgleich mit den offiziellen SolarEdge-Dokumenten: alle 41 Inverter-Register stimmen mit Technical Note 3.3 ueberein, Meter-Map ohne Typabweichungen"
+      },
+      "0.4.1": {
+        "en": "fix: write every state once after the first poll, including values that are 0 from the start (they stayed empty before)",
+        "de": "Fix: nach dem ersten Abfragezyklus alle Datenpunkte einmal schreiben, auch wenn sie von Anfang an 0 sind (blieben bisher leer)"
+      },
+      "0.4.0": {
+        "en": "deep audit with address-by-address comparison against an independent implementation\nnew states: full meter identification (option, version, serial, address, DID, block length), battery sunspec DID and event logs\nfix 64 bit writes (javascript shift no-op); write path now covered by a modbus test server",
+        "de": "Tiefen-Audit mit adressweisem Vergleich gegen eine unabhaengige Implementierung\nNeue Datenpunkte: vollstaendige Meter-Identifikation (Option, Version, Seriennummer, Adresse, DID, Blocklaenge), Batterie-SunSpec-DID und Ereignis-Logs\n64-bit-Schreiben korrigiert (JavaScript-Shift war ein No-Op); Schreibpfad jetzt durch einen Modbus-Testserver abgedeckt"
+      },
+      "0.3.0": {
+        "en": "admin UI migrated to JSON config with validation, help texts and German/English translations\ntoolchain: typescript 5.9, eslint 9 flat config, adapter-core 3.4.3, jsmodbus 5, @types/node 22\nunused generator dependencies removed; CI actions updated",
+        "de": "Admin-Oberflaeche auf JSON Config migriert, mit Validierung, Hilfetexten und deutscher/englischer Uebersetzung\nWerkzeugkette: TypeScript 5.9, ESLint 9 Flat Config, adapter-core 3.4.3, jsmodbus 5, @types/node 22\nUngenutzte Generator-Abhaengigkeiten entfernt; CI-Aktionen aktualisiert"
+      }
     },
-    "native": {
-        "hostname": "",
-        "port": 1502,
-        "unitId": 1,
-        "com_wait_pause": 200,
-        "main_loop_pause": 1000,
-        "connection_timeout": 5000,
-        "log_raw_registers": false,
-        "meter_count": 1,
-        "battery_count": 1,
-        "max_register_block_size": 0,
-        "read_power_control": false,
-        "read_export_control": false,
-        "auto_detect_devices": true,
-        "redetect_interval_minutes": 15
+    "titleLang": {
+      "en": "solaredge-modbus",
+      "de": "solaredge-modbus",
+      "ru": "Solaredge-Modbus",
+      "pt": "modbus solaredge",
+      "nl": "solaredge-modbus",
+      "fr": "solaredge-modbus",
+      "it": "solaredge-modbus",
+      "es": "solaredge-modbus",
+      "pl": "solaredge-modbus",
+      "zh-cn": "solaredge-modbus",
+      "uk": "solaredge-modbus"
     },
-    "objects": [],
-    "instanceObjects": []
+    "desc": {
+      "en": "solaredge-modbus adapter",
+      "de": "Solaredge-Modbus-Adapter",
+      "ru": "адаптер Solaredge-Modbus",
+      "pt": "adaptador modbus solaredge",
+      "nl": "solaredge-modbus-adapter",
+      "fr": "adaptateur solaredge-modbus",
+      "it": "adattatore solaredge-modbus",
+      "es": "adaptador solaredge-modbus",
+      "pl": "adapter solaredge-modbus",
+      "zh-cn": "solaredge-modbus 适配器",
+      "uk": "Отримання даних з інвертора SolarEdge через Modbus TCP"
+    },
+    "authors": [
+      "joergoss <joerg.oss@gmx.de>"
+    ],
+    "keywords": [
+      "solaredge modbus"
+    ],
+    "licenseInformation": {
+      "type": "free",
+      "license": "MIT"
+    },
+    "platform": "Javascript/Node.js",
+    "icon": "solaredge-modbus.png",
+    "enabled": true,
+    "extIcon": "https://raw.githubusercontent.com/joergoss/ioBroker.solaredge-modbus/master/admin/solaredge-modbus.png",
+    "readme": "https://github.com/joergoss/ioBroker.solaredge-modbus/blob/master/README.md",
+    "loglevel": "info",
+    "mode": "daemon",
+    "type": "energy",
+    "tier": 3,
+    "compact": true,
+    "connectionType": "local",
+    "dataSource": "poll",
+    "dependencies": [
+      {
+        "js-controller": ">=6.0.11"
+      }
+    ],
+    "adminUI": {
+      "config": "json"
+    },
+    "globalDependencies": [
+      {
+        "admin": ">=7.6.20"
+      }
+    ]
+  },
+  "native": {
+    "hostname": "",
+    "port": 1502,
+    "unitId": 1,
+    "com_wait_pause": 200,
+    "main_loop_pause": 1000,
+    "connection_timeout": 5000,
+    "log_raw_registers": false,
+    "meter_count": 1,
+    "battery_count": 1,
+    "max_register_block_size": 0,
+    "read_power_control": false,
+    "read_export_control": false,
+    "auto_detect_devices": true,
+    "redetect_interval_minutes": 15
+  },
+  "objects": [],
+  "instanceObjects": []
 }
