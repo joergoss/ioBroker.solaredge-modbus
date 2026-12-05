@@ -56,6 +56,8 @@ The adapter is being prepared for publication on npm. Until then, download a pac
 - `exportcontrol.*` - optional export/feed-in limitation block, enable with `read_export_control`
 - `info.connection` - true while the inverter answers
 
+**Discharge limit state names:** `control.remote_control_discharge_limit` is the correctly spelled state. The historical `control.remote_control_dicharge_limit` remains available as a deprecated read/write alias for compatibility with existing scripts, visualisations and history configurations. Both states use the same register (0xE010) and always receive the same polled value; the misspelled state will only be removed in a future major release.
+
 ### Troubleshooting
 
 **Frequent errors at night or when the inverter changes state:** the inverter simply stops answering Modbus requests while it sleeps. The adapter retries with an increasing delay (up to 60 s) and only logs the first failure plus every 30th one, instead of flooding the log.
@@ -150,7 +152,9 @@ The ioBroker.admin interface will then be available at http://localhost:9981/
 Please refer to the [`dev-server` documentation](https://github.com/ioBroker/dev-server#command-line) for more details.
 
 ## Changelog
-<!-- ### **WORK IN PROGRESS** -->
+### **WORK IN PROGRESS**
+* (joergoss) add correctly spelled `control.remote_control_discharge_limit`; keep `control.remote_control_dicharge_limit` as a deprecated read/write alias (#27)
+
 ### 0.6.0 (2026-11-22)
 * (joergoss) onUnload waits for an in-flight poll cycle before closing (the remaining source of "DB closed" errors in #2)
 * (joergoss) removed unused Victron-specific helpers from solaredgeUtil
