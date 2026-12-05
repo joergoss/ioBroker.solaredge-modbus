@@ -649,8 +649,26 @@ export class SolaredgeModel {
 	};
 
 
+	/**
+	 * Correctly spelled discharge limit state. The historical misspelled id below
+	 * intentionally remains as a second read/write alias so existing scripts,
+	 * visualisations and history configurations keep working (issue #27).
+	 */
+	"control.remote_control_discharge_limit":    SolaredgeDataEntry = {
+		descr: "Remote Control Discharge Limit (0 - Battery Max Power)",
+		unit:  "W",
+		role:  "value",
+		type: "number",
+		readRegister:  (tmd: Buffer) =>  extractValue("floatsw", 2, tmd, 0xE010) as number,
+		writeRegister: (wd: SolaredgeWriteData) => {
+			const value = typeof wd.value == "number" ? wd.value : 0
+			return { register: 0xE010, value: writeValue("floatsw", value) }
+		},
+		value: 0,
+	};
+
 	"control.remote_control_dicharge_limit":    SolaredgeDataEntry = {
-		descr: "0- Battery Max Power",
+		descr: "Deprecated: use control.remote_control_discharge_limit instead (0 - Battery Max Power)",
 		unit:  "W",
 		role:  "value",
 		type: "number",

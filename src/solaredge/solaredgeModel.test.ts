@@ -181,6 +181,46 @@ describe("solaredgeModel register decoding", () => {
 		});
 	});
 
+	describe("control.remote_control_discharge_limit alias (issue #27)", () => {
+		const CANONICAL_ID = "control.remote_control_discharge_limit";
+		const LEGACY_ID = "control.remote_control_dicharge_limit";
+
+		it("keeps the misspelled state and marks it as deprecated", () => {
+			const model = new SolaredgeModel();
+			expect(model[CANONICAL_ID]).to.exist;
+			expect(model[LEGACY_ID]).to.exist;
+			expect(model[LEGACY_ID].descr).to.include("Deprecated");
+			expect(model[LEGACY_ID].descr).to.include(CANONICAL_ID);
+		});
+
+		it("decodes register 0xE010 identically under both ids", () => {
+			const tmd = emptyRegisterBuffer();
+			const encoded = Buffer.alloc(4);
+			encoded.writeFloatBE(2500.5, 0);
+			// floatsw: low register first, big-endian bytes inside each register
+			tmd[0xE010 * 2] = encoded[2];
+			tmd[0xE010 * 2 + 1] = encoded[3];
+			tmd[0xE010 * 2 + 2] = encoded[0];
+			tmd[0xE010 * 2 + 3] = encoded[1];
+
+			const model = new SolaredgeModel();
+			expect(model[CANONICAL_ID].readRegister!(tmd)).to.equal(2500.5);
+			expect(model[LEGACY_ID].readRegister!(tmd)).to.equal(2500.5);
+		});
+
+		it("accepts writes through both ids and produces the same register command", () => {
+			const model = new SolaredgeModel();
+			const canonical = model[CANONICAL_ID].writeRegister!({ value: 2500.5 });
+			const legacy = model[LEGACY_ID].writeRegister!({ value: 2500.5 });
+
+			expect(canonical.register).to.equal(0xE010);
+			expect(legacy.register).to.equal(0xE010);
+			expect(canonical.value).to.exist;
+			expect(legacy.value).to.exist;
+			expect(canonical.value!.equals(legacy.value!)).to.be.true;
+		});
+	});
+
 	describe("control.remote_control_command_timeout (word order, found via the official power control document)", () => {
 		it("decodes a 3600 s timeout as 3600, not 3600 << 16", () => {
 			const tmd = emptyRegisterBuffer();
