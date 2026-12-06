@@ -73,6 +73,7 @@ class SolaredgeTCPModbus {
         /** Set by close() so no further blocks start after a shutdown/connection loss. */
         this.closeRequested = false;
         this.pendingRequestRejects = new Set();
+        this.pendingSleepRejects = new Map();
         /** When enabled, every polled block is logged as raw hex for bug reports. */
         this.logRawRegisters = false;
         this.SolaredgeData = new solaredgeModel_1.SolaredgeModel();
@@ -84,7 +85,31 @@ class SolaredgeTCPModbus {
         this.log.debug("solaredgeTCPModbus constructor");
     }
     async sleep(ms) {
-        return new Promise(resolve => this.timers.setTimeout(resolve, ms));
+        if (this.closeRequested) {
+            throw new ConnectionClosedError();
+        }
+        let rejectPending;
+        try {
+            await new Promise((resolve, reject) => {
+                rejectPending = reject;
+                const timer = this.timers.setTimeout(() => {
+                    if (rejectPending) {
+                        this.pendingSleepRejects.delete(rejectPending);
+                    }
+                    resolve();
+                }, ms);
+                this.pendingSleepRejects.set(reject, timer);
+            });
+        }
+        finally {
+            if (rejectPending) {
+                const timer = this.pendingSleepRejects.get(rejectPending);
+                this.pendingSleepRejects.delete(rejectPending);
+                if (timer !== undefined) {
+                    this.timers.clearTimeout(timer);
+                }
+            }
+        }
     }
     throwIfCloseRequested() {
         if (this.closeRequested) {
@@ -356,12 +381,19 @@ class SolaredgeTCPModbus {
         this.pendingConnectionReject = undefined;
         const requestRejects = [...this.pendingRequestRejects];
         this.pendingRequestRejects.clear();
+        const sleepRejects = [...this.pendingSleepRejects];
+        this.pendingSleepRejects.clear();
         if (socket) {
-            socket.removeAllListeners();
+            // Keep jsmodbus's own listeners until "close" is emitted. Removing them
+            // here leaves its internal request timer alive for several seconds (#31).
             socket.destroy();
         }
         rejectConnection === null || rejectConnection === void 0 ? void 0 : rejectConnection(new ConnectionClosedError());
         for (const reject of requestRejects) {
+            reject(new ConnectionClosedError());
+        }
+        for (const [reject, timer] of sleepRejects) {
+            this.timers.clearTimeout(timer);
             reject(new ConnectionClosedError());
         }
     }

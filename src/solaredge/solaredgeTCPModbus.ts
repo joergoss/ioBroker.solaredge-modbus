@@ -73,6 +73,7 @@ export class SolaredgeTCPModbus {
 	/** Rejecters let close() settle operations whose socket never answers. */
 	private pendingConnectionReject?: (reason: ConnectionClosedError) => void
 	private pendingRequestRejects = new Set<(reason: ConnectionClosedError) => void>()
+	private pendingSleepRejects = new Map<(reason: ConnectionClosedError) => void, NodeJS.Timeout>()
 
 	/** When enabled, every polled block is logged as raw hex for bug reports. */
 	private logRawRegisters = false
@@ -94,7 +95,30 @@ export class SolaredgeTCPModbus {
 	}
 
 	private async sleep(ms:number): Promise<void> {
-		return new Promise(resolve => this.timers.setTimeout(resolve, ms));
+		if (this.closeRequested) {
+			throw new ConnectionClosedError()
+		}
+		let rejectPending: ((reason: ConnectionClosedError) => void) | undefined
+		try {
+			await new Promise<void>((resolve, reject) => {
+				rejectPending = reject
+				const timer = this.timers.setTimeout(() => {
+					if (rejectPending) {
+						this.pendingSleepRejects.delete(rejectPending)
+					}
+					resolve()
+				}, ms)
+				this.pendingSleepRejects.set(reject, timer)
+			})
+		} finally {
+			if (rejectPending) {
+				const timer = this.pendingSleepRejects.get(rejectPending)
+				this.pendingSleepRejects.delete(rejectPending)
+				if (timer !== undefined) {
+					this.timers.clearTimeout(timer)
+				}
+			}
+		}
 	}
 
 	private throwIfCloseRequested(): void {
@@ -384,13 +408,20 @@ export class SolaredgeTCPModbus {
 		this.pendingConnectionReject = undefined
 		const requestRejects = [...this.pendingRequestRejects]
 		this.pendingRequestRejects.clear()
+		const sleepRejects = [...this.pendingSleepRejects]
+		this.pendingSleepRejects.clear()
 
 		if (socket) {
-			socket.removeAllListeners()
+			// Keep jsmodbus's own listeners until "close" is emitted. Removing them
+			// here leaves its internal request timer alive for several seconds (#31).
 			socket.destroy()
 		}
 		rejectConnection?.(new ConnectionClosedError())
 		for (const reject of requestRejects) {
+			reject(new ConnectionClosedError())
+		}
+		for (const [reject, timer] of sleepRejects) {
+			this.timers.clearTimeout(timer)
 			reject(new ConnectionClosedError())
 		}
 	}

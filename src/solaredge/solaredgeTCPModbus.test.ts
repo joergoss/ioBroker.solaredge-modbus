@@ -237,6 +237,31 @@ describe("SolaredgeTCPModbus persistent connection (issue #13)", () => {
 		}
 	});
 
+	it("aborts a long inter-request pause on close (issue #31)", async () => {
+		adapter.close();
+		let pauseScheduled = false;
+		adapter = new SolaredgeTCPModbus(logger(), {
+			setTimeout: (fn, ms) => {
+				if (ms === 5000) pauseScheduled = true;
+				return globalThis.setTimeout(fn, ms);
+			},
+			clearTimeout: handle => globalThis.clearTimeout(handle),
+		});
+		const slowConfig = config(server.port);
+		slowConfig.com_wait_pause = 5000;
+		let thrown: unknown;
+		const polling = adapter.readAndWrite(slowConfig).catch(e => { thrown = e; });
+		await waitFor(() => pauseScheduled, "the 5 s inter-request pause");
+
+		const closedAt = Date.now();
+		adapter.close();
+		await polling;
+
+		expect(thrown, "close must cancel com_wait_pause as well as socket I/O").to.be.instanceOf(ConnectionClosedError);
+		expect(Date.now() - closedAt).to.be.lessThan(1000);
+		expect(server.requests, "no further block may start after the cancelled pause").to.have.length(1);
+	});
+
 	it("reconnects when the peer closes the session between cycles", async () => {
 		await adapter.readAndWrite(config(server.port));
 		expect(server.connections).to.equal(1);
