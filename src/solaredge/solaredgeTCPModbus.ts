@@ -99,6 +99,9 @@ export class SolaredgeTCPModbus {
 	/** Set by main after a successful auto detection; overrides the counts. */
 	detectedDevices: DetectedDevices | undefined
 
+	/** Blocks that failed in the current/most recent poll cycle. */
+	lastPollFailedBlocks = new Set<string>()
+
 	SolaredgeData = new SolaredgeModel();
 	sendHoldingRegisterQueue: Array<SolaredgeWriteMultipleHoldingRegister> = []
 	sendCoilQueue: Array<SolaredgeWriteSingleCoil> = []
@@ -171,6 +174,7 @@ export class SolaredgeTCPModbus {
 	async readAndWrite(adapterConfig: ioBroker.AdapterConfig): Promise<void> {
 		const config = withConnectionDefaults(adapterConfig)
 		this.logRawRegisters = adapterConfig.log_raw_registers === true
+		this.lastPollFailedBlocks.clear()
 
 		const client = await this.ensureConnected(config)
 		this.throwIfCloseRequested()
@@ -199,6 +203,7 @@ export class SolaredgeTCPModbus {
 			try {
 				await this.readHoldingRegisterBlock(client, block, config.connection_timeout)
 			} catch (e) {
+				this.lastPollFailedBlocks.add(block.label)
 				// A timeout or deliberate close invalidates the whole operation.
 				// In particular, onUnload must not continue through the remaining
 				// blocks and eventually write states with a closing database (#31).

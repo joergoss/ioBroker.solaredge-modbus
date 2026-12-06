@@ -93,6 +93,8 @@ class SolaredgeTCPModbus {
         this.pendingSleepRejects = new Map();
         /** When enabled, every polled block is logged as raw hex for bug reports. */
         this.logRawRegisters = false;
+        /** Blocks that failed in the current/most recent poll cycle. */
+        this.lastPollFailedBlocks = new Set();
         this.SolaredgeData = new solaredgeModel_1.SolaredgeModel();
         this.sendHoldingRegisterQueue = [];
         this.sendCoilQueue = [];
@@ -157,6 +159,7 @@ class SolaredgeTCPModbus {
     async readAndWrite(adapterConfig) {
         const config = (0, connectionPolicy_1.withConnectionDefaults)(adapterConfig);
         this.logRawRegisters = adapterConfig.log_raw_registers === true;
+        this.lastPollFailedBlocks.clear();
         const client = await this.ensureConnected(config);
         this.throwIfCloseRequested();
         while (this.sendHoldingRegisterQueue.length > 0) {
@@ -182,6 +185,7 @@ class SolaredgeTCPModbus {
                 await this.readHoldingRegisterBlock(client, block, config.connection_timeout);
             }
             catch (e) {
+                this.lastPollFailedBlocks.add(block.label);
                 // A timeout or deliberate close invalidates the whole operation.
                 // In particular, onUnload must not continue through the remaining
                 // blocks and eventually write states with a closing database (#31).

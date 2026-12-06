@@ -52,6 +52,29 @@ function bareAdapter(): any {
 	return adapter;
 }
 
+function qualityAdapter(): any {
+	const adapter = bareAdapter();
+	adapter.failedBlockCycles = new Map();
+	adapter.staleStateIds = new Set();
+	adapter.detectedDevices = { meters: [1], batteries: [1] };
+	adapter.stateWrites = [];
+	adapter.getObjectAsync = async (key: string) => ({ _id: key });
+	adapter.setStateAsync = async (key: string, state: unknown) => {
+		adapter.stateWrites.push({ key, ...(state as object) });
+	};
+	adapter.solaredge = {
+		SolaredgeData: {
+			"battery.SOE": { value: 10, valueOld: 10, unit: "%" },
+			"battery.2.SOE": { value: 50, valueOld: 50, unit: "%" },
+			"meter.1.M_AC_Power": { value: -50, valueOld: -50, unit: "W" },
+			"meter.2.M_AC_Power": { value: -1, valueOld: -1, unit: "W" },
+		},
+		lastPollFailedBlocks: new Set(),
+		readAndWrite: async () => undefined,
+	};
+	return adapter;
+}
+
 describe("adapter lifecycle during shutdown (issue #31)", () => {
 	it("closes the session before waiting and never registers a new framework timer", async () => {
 		const adapter = bareAdapter();
@@ -125,5 +148,71 @@ describe("adapter lifecycle during shutdown (issue #31)", () => {
 		await adapter.sleep(60_000);
 
 		expect(timerCalls).to.equal(0);
+	});
+});
+
+describe("state validity and recovery (issue #34)", () => {
+	it("marks a failed block only after three cycles and restores good quality on success", async () => {
+		const adapter = qualityAdapter();
+		adapter.solaredge.lastPollFailedBlocks = new Set(["battery1.block1"]);
+
+		await adapter.updateStates();
+		await adapter.updateStates();
+		expect(adapter.stateWrites.some((write: any) => write.q === 66)).to.be.false;
+
+		await adapter.updateStates();
+		const stale = adapter.stateWrites.find((write: any) => write.key === "battery.SOE" && write.q === 66);
+		expect(stale).to.exist;
+		expect(stale.val).to.be.null;
+		expect(adapter.stateWrites.some((write: any) => write.key === "battery.2.SOE")).to.be.false;
+
+		adapter.solaredge.lastPollFailedBlocks = new Set();
+		await adapter.updateStates();
+		const recovered = adapter.stateWrites.at(-1);
+		expect(recovered.key).to.equal("battery.SOE");
+		expect(recovered.val).to.equal(10);
+		expect(recovered.q).to.equal(0);
+		expect(adapter.staleStateIds.has("battery.SOE")).to.be.false;
+	});
+
+	it("marks absent slots without deleting objects and restores them on re-detection", async () => {
+		const adapter = qualityAdapter();
+		await adapter.markMissingDevicesUnavailable();
+		await adapter.markMissingDevicesUnavailable();
+
+		const unavailable = adapter.stateWrites.filter((write: any) => write.q === 65);
+		expect(unavailable).to.have.length(2);
+		expect(unavailable.map((write: any) => write.key).sort()).to.deep.equal(["battery.2.SOE", "meter.2.M_AC_Power"]);
+		expect(unavailable.every((write: any) => write.val === null)).to.be.true;
+		expect(adapter.stateWrites.filter((write: any) => write.q === 65)).to.have.length(2, "no repeated writes on every detection");
+
+		adapter.detectedDevices = { meters: [1, 2], batteries: [1, 2] };
+		await adapter.updateStates();
+		const restored = adapter.stateWrites.filter((write: any) => write.q === 0 && ["battery.2.SOE", "meter.2.M_AC_Power"].includes(write.key));
+		expect(restored).to.have.length(2);
+	});
+
+	it("marks all configured states after the third full poll failure", async () => {
+		const adapter = qualityAdapter();
+		adapter.updateStates = async () => { throw new Error("offline"); };
+		adapter.sleep = async () => {
+			if (adapter.consecutiveErrors >= 3) {
+				adapter.mainLoopRunning = false;
+			}
+		};
+
+		await adapter.mainLoop();
+
+		const stale = adapter.stateWrites.filter((write: any) => write.q === 66);
+		expect(stale.map((write: any) => write.key).sort()).to.deep.equal(["battery.SOE", "meter.1.M_AC_Power"]);
+		expect(stale.every((write: any) => write.val === null)).to.be.true;
+	});
+
+	it("marks known legacy ids as unavailable without deleting their objects", async () => {
+		const adapter = qualityAdapter();
+		await adapter.markLegacyStatesUnavailable();
+
+		expect(adapter.stateWrites.map((write: any) => write.key).sort()).to.deep.equal(["dc.I_DC_Power_sf", "dc.I_DC_Power_value"]);
+		expect(adapter.stateWrites.every((write: any) => write.q === 65 && write.val === null)).to.be.true;
 	});
 });

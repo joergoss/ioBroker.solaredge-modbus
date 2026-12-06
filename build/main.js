@@ -42,7 +42,10 @@ exports.SolaredgeModbus = void 0;
 const utils = __importStar(require("@iobroker/adapter-core"));
 const solaredgeTCPModbus_1 = require("./solaredge/solaredgeTCPModbus");
 const solaredgeUtil_1 = require("./solaredge/solaredgeUtil");
+const stateValidity_1 = require("./solaredge/stateValidity");
 const connectionPolicy_1 = require("./solaredge/connectionPolicy");
+/** Orphaned ids from the pre-refactor model; objects/history are preserved. */
+const LEGACY_UNAVAILABLE_STATE_IDS = ["dc.I_DC_Power_value", "dc.I_DC_Power_sf"];
 class SolaredgeModbus extends utils.Adapter {
     constructor(options = {}) {
         super({
@@ -54,6 +57,10 @@ class SolaredgeModbus extends utils.Adapter {
         this.configProblem = null;
         /** First successful poll writes every state once, including zero values. */
         this.statesInitialized = false;
+        /** Consecutive failures per poll block, reset after each successful read. */
+        this.failedBlockCycles = new Map();
+        /** States already marked unavailable, used to restore quality on success. */
+        this.staleStateIds = new Set();
         this.on("ready", this.onReady.bind(this));
         this.on("stateChange", this.onStateChange.bind(this));
         this.on("unload", this.onUnload.bind(this));
@@ -169,6 +176,7 @@ class SolaredgeModbus extends utils.Adapter {
                 await this.extendObjectAsync(key, { common });
             }
         }
+        await this.markLegacyStatesUnavailable();
     }
     /**
      * Only create objects for devices that are actually configured. Nothing is
@@ -227,6 +235,9 @@ class SolaredgeModbus extends utils.Adapter {
                     if (this.solaredge) {
                         this.solaredge.lastConnectedTimestamp = 0;
                     }
+                    if (this.consecutiveErrors >= stateValidity_1.STALE_BLOCK_THRESHOLD) {
+                        await this.markAllStatesUnavailable();
+                    }
                     const reason = (0, connectionPolicy_1.formatError)(e);
                     if ((0, connectionPolicy_1.shouldLogConnectionError)(this.consecutiveErrors)) {
                         this.log.error(`poll cycle failed (${this.consecutiveErrors} in a row): ${reason}`);
@@ -275,6 +286,58 @@ class SolaredgeModbus extends utils.Adapter {
             // unplugged keeps its old states instead of losing its history
             await this.initObjects();
         }
+        await this.markMissingDevicesUnavailable();
+    }
+    /** Updates consecutive block failures using the last completed poll attempt. */
+    updateFailedBlockCycles() {
+        var _a;
+        if (!this.solaredge) {
+            return;
+        }
+        const failed = this.solaredge.lastPollFailedBlocks;
+        for (const label of new Set([...this.failedBlockCycles.keys(), ...failed])) {
+            this.failedBlockCycles.set(label, failed.has(label) ? ((_a = this.failedBlockCycles.get(label)) !== null && _a !== void 0 ? _a : 0) + 1 : 0);
+        }
+    }
+    /** Marks every currently configured state after repeated full poll failures. */
+    async markAllStatesUnavailable() {
+        if (!this.solaredge) {
+            return;
+        }
+        for (const key of Object.keys(this.solaredge.SolaredgeData)) {
+            if (this.isDeviceConfigured(key)) {
+                await this.markStateUnavailable(key);
+            }
+        }
+    }
+    /** Marks slots that auto detection proved absent without deleting objects. */
+    async markMissingDevicesUnavailable() {
+        if (!this.solaredge || !this.mainLoopRunning) {
+            return;
+        }
+        for (const key of Object.keys(this.solaredge.SolaredgeData)) {
+            if (!this.isDeviceConfigured(key)) {
+                await this.markStateUnavailable(key, stateValidity_1.STATE_QUALITY.generalDeviceProblem);
+            }
+        }
+    }
+    /** Marks known orphaned ids once, preserving their objects and history. */
+    async markLegacyStatesUnavailable() {
+        for (const key of LEGACY_UNAVAILABLE_STATE_IDS) {
+            await this.markStateUnavailable(key, stateValidity_1.STATE_QUALITY.generalDeviceProblem);
+        }
+    }
+    /** Writes an unavailable value once; a successful later poll restores q=0. */
+    async markStateUnavailable(key, quality = stateValidity_1.STATE_QUALITY.deviceNotConnected) {
+        if (!this.mainLoopRunning || this.staleStateIds.has(key)) {
+            return;
+        }
+        const object = await this.getObjectAsync(key);
+        if (!object) {
+            return;
+        }
+        await this.setStateAsync(key, { val: null, ack: true, q: quality });
+        this.staleStateIds.add(key);
     }
     /**
      * Re-detects wiring changes periodically, like other SolarEdge integrations
@@ -350,6 +413,7 @@ class SolaredgeModbus extends utils.Adapter {
         if (!this.mainLoopRunning) {
             return;
         }
+        this.updateFailedBlockCycles();
         for (const [key, value] of Object.entries(this.solaredge.SolaredgeData)) {
             if (!this.mainLoopRunning) {
                 return;
@@ -360,15 +424,23 @@ class SolaredgeModbus extends utils.Adapter {
             if (!this.isDeviceConfigured(key)) {
                 continue;
             }
+            if ((0, stateValidity_1.stateIsStale)(key, this.failedBlockCycles)) {
+                await this.markStateUnavailable(key);
+                continue;
+            }
+            const wasStale = this.staleStateIds.has(key);
             const v = value;
             // The value/valueOld comparison alone never wrote a state whose value
             // is 0 from the start (0 === 0), so such states stayed empty forever.
-            if (!this.statesInitialized || v.value !== v.valueOld) {
+            // A stale state is also written after recovery to restore good quality.
+            if (!this.statesInitialized || v.value !== v.valueOld || wasStale) {
                 this.log.debug("setState: " + key + " : " + v.value);
                 await this.setStateAsync(key, {
                     val: v.value,
-                    ack: true
+                    ack: true,
+                    q: 0,
                 });
+                this.staleStateIds.delete(key);
             }
         }
         this.statesInitialized = true;
