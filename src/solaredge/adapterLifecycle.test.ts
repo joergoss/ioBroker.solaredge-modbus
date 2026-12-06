@@ -64,10 +64,10 @@ function qualityAdapter(): any {
 	};
 	adapter.solaredge = {
 		SolaredgeData: {
-			"battery.SOE": { value: 10, valueOld: 10, unit: "%" },
-			"battery.2.SOE": { value: 50, valueOld: 50, unit: "%" },
-			"meter.1.M_AC_Power": { value: -50, valueOld: -50, unit: "W" },
-			"meter.2.M_AC_Power": { value: -1, valueOld: -1, unit: "W" },
+			"battery.SOE": { value: 10, valueOld: 10, unit: "%", type: "number", descr: "Battery SOE" },
+			"battery.2.SOE": { value: 50, valueOld: 50, unit: "%", type: "number", descr: "Battery 2 SOE" },
+			"meter.1.M_AC_Power": { value: -50, valueOld: -50, unit: "W", type: "number", descr: "Meter 1 power" },
+			"meter.2.M_AC_Power": { value: -1, valueOld: -1, unit: "W", type: "number", descr: "Meter 2 power" },
 		},
 		lastPollFailedBlocks: new Set(),
 		readAndWrite: async () => undefined,
@@ -206,6 +206,24 @@ describe("state validity and recovery (issue #34)", () => {
 		const stale = adapter.stateWrites.filter((write: any) => write.q === 66);
 		expect(stale.map((write: any) => write.key).sort()).to.deep.equal(["battery.SOE", "meter.1.M_AC_Power"]);
 		expect(stale.every((write: any) => write.val === null)).to.be.true;
+	});
+
+	it("recreates model metadata when an old state has no object before marking it unavailable", async () => {
+		const adapter = qualityAdapter();
+		adapter.getObjectAsync = async () => undefined;
+		adapter.createdObjects = [];
+		adapter.setObjectNotExistsAsync = async (key: string, object: unknown) => {
+			adapter.createdObjects.push({ key, ...(object as object) });
+		};
+
+		await adapter.markStateUnavailable("meter.2.M_AC_Power");
+
+		expect(adapter.createdObjects).to.have.length(1);
+		expect(adapter.createdObjects[0].common.type).to.equal("number");
+		expect(adapter.createdObjects[0].common.role).to.equal("value.power");
+		expect(adapter.createdObjects[0].common.write).to.be.false;
+		expect(adapter.stateWrites[0].q).to.equal(66);
+		expect(adapter.stateWrites[0].val).to.be.null;
 	});
 
 	it("marks known legacy ids as unavailable without deleting their objects", async () => {

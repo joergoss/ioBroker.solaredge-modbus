@@ -179,6 +179,7 @@ export class SolaredgeModbus extends utils.Adapter {
 			}
 		}
 		await this.markLegacyStatesUnavailable()
+		await this.markMissingDevicesUnavailable()
 	}
 
 	/**
@@ -335,9 +336,30 @@ export class SolaredgeModbus extends utils.Adapter {
 		if (!this.mainLoopRunning || this.staleStateIds.has(key)) {
 			return
 		}
-		const object = await this.getObjectAsync(key)
-		if (!object) {
-			return
+		const existingObject = await this.getObjectAsync(key)
+		if (!existingObject) {
+			// Older versions could leave states without objects. Recreate only the
+			// metadata from the known model so the quality can be represented too.
+			const entry = this.solaredge?.SolaredgeData[key]
+			await this.setObjectNotExistsAsync(key, {
+				type: "state",
+				common: entry ? {
+					name: entry.descr,
+					type: entry.type,
+					role: roleForUnit(entry.unit),
+					read: true,
+					write: !!entry.writeRegister,
+					unit: entry.unit,
+					states: entry.states,
+				} : {
+					name: "Unavailable",
+					type: "number",
+					role: "value",
+					read: true,
+					write: false,
+				},
+				native: {},
+			})
 		}
 		await this.setStateAsync(key, { val: null, ack: true, q: quality })
 		this.staleStateIds.add(key)

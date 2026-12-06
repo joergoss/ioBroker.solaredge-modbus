@@ -98,6 +98,18 @@ tests.integration(path.join(__dirname, ".."), {
 				const object = await harness.dbConnection.getObject(id);
 				expect(object).to.exist;
 				expect(object.common.name).to.equal("legacy DC power");
+
+				// These slots are not created as objects up front. initObjects must
+				// recreate model metadata and mark their values unavailable even
+				// without a previous object/state object in the database.
+				for (const absentId of ["solaredge-modbus.0.meter.2.M_AC_Power", "solaredge-modbus.0.battery.2.SOE"]) {
+					await waitFor(async () => {
+						const state = await harness.dbConnection.getState(absentId);
+						return state?.q === 0x41 && state.val === null;
+					}, `${absentId} to become unavailable`);
+					const absentObject = await harness.dbConnection.getObject(absentId);
+					expect(absentObject).to.exist;
+				}
 			});
 		});
 	},

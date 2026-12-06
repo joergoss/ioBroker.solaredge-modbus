@@ -156,6 +156,7 @@ Please refer to the [`dev-server` documentation](https://github.com/ioBroker/dev
 ## Changelog
 ### 0.6.4 (2026-12-06)
 * (joergoss) mark states of absent devices and repeatedly failed blocks unavailable with meaningful quality, restore good quality on successful reads, preserve objects/history (#34)
+* (joergoss) recreate model metadata for legacy states without objects and apply unavailable marking also in the count fallback (#34)
 
 ### 0.6.3 (2026-12-06)
 * (joergoss) treat OutOfSync as a protocol-fatal error: abort the cycle, discard the partial buffer and reconnect instead of skipping every remaining block and publishing mixed data (#33)

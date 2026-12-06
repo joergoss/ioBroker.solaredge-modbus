@@ -177,6 +177,7 @@ class SolaredgeModbus extends utils.Adapter {
             }
         }
         await this.markLegacyStatesUnavailable();
+        await this.markMissingDevicesUnavailable();
     }
     /**
      * Only create objects for devices that are actually configured. Nothing is
@@ -329,12 +330,34 @@ class SolaredgeModbus extends utils.Adapter {
     }
     /** Writes an unavailable value once; a successful later poll restores q=0. */
     async markStateUnavailable(key, quality = stateValidity_1.STATE_QUALITY.deviceNotConnected) {
+        var _a;
         if (!this.mainLoopRunning || this.staleStateIds.has(key)) {
             return;
         }
-        const object = await this.getObjectAsync(key);
-        if (!object) {
-            return;
+        const existingObject = await this.getObjectAsync(key);
+        if (!existingObject) {
+            // Older versions could leave states without objects. Recreate only the
+            // metadata from the known model so the quality can be represented too.
+            const entry = (_a = this.solaredge) === null || _a === void 0 ? void 0 : _a.SolaredgeData[key];
+            await this.setObjectNotExistsAsync(key, {
+                type: "state",
+                common: entry ? {
+                    name: entry.descr,
+                    type: entry.type,
+                    role: (0, solaredgeUtil_1.roleForUnit)(entry.unit),
+                    read: true,
+                    write: !!entry.writeRegister,
+                    unit: entry.unit,
+                    states: entry.states,
+                } : {
+                    name: "Unavailable",
+                    type: "number",
+                    role: "value",
+                    read: true,
+                    write: false,
+                },
+                native: {},
+            });
         }
         await this.setStateAsync(key, { val: null, ack: true, q: quality });
         this.staleStateIds.add(key);
