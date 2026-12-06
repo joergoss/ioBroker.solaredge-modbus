@@ -154,7 +154,7 @@ The ioBroker.admin interface will then be available at http://localhost:9981/
 Please refer to the [`dev-server` documentation](https://github.com/ioBroker/dev-server#command-line) for more details.
 
 ## Changelog
-### **WORK IN PROGRESS**
+### 0.6.4 (2026-12-06)
 * (joergoss) mark states of absent devices and repeatedly failed blocks unavailable with meaningful quality, restore good quality on successful reads, preserve objects/history (#34)
 
 ### 0.6.3 (2026-12-06)
@@ -169,9 +169,6 @@ Please refer to the [`dev-server` documentation](https://github.com/ioBroker/dev
 ### 0.6.0 (2026-11-22)
 * (joergoss) onUnload waits for an in-flight poll cycle before closing (the remaining source of "DB closed" errors in #2)
 * (joergoss) removed unused Victron-specific helpers from solaredgeUtil
-
-### 0.5.0 (2026-11-21)
-* (joergoss) meet the ioBroker repository requirements, verified with the official @iobroker/repochecker: current js-controller and admin dependencies, deprecated fields removed, framework timers, compact-mode safe tools, node 26 in CI, trusted publishing for npm, release tooling, complete i18n files, dependabot hardening
 
 For older entries see [CHANGELOG_OLD.md](CHANGELOG_OLD.md).
 
