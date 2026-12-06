@@ -152,7 +152,7 @@ The ioBroker.admin interface will then be available at http://localhost:9981/
 Please refer to the [`dev-server` documentation](https://github.com/ioBroker/dev-server#command-line) for more details.
 
 ## Changelog
-### **WORK IN PROGRESS**
+### 0.6.2 (2026-12-06)
 * (joergoss) fix shutdown during in-flight Modbus I/O: close cancels pending connects/requests and inter-request pauses immediately, preserves jsmodbus close cleanup, no new unload timer, no post-shutdown backoff or state writes (#31)
 
 ### 0.6.1 (2026-12-05)
@@ -168,9 +168,6 @@ Please refer to the [`dev-server` documentation](https://github.com/ioBroker/dev
 ### 0.4.2 (2026-11-21)
 * (joergoss) fix remote_control_command_timeout word order (uint32sw) for read and write - a 3600 s timeout was shown as 235929600 (found via the official Power Control Open Protocol document)
 * (joergoss) full audit against official SolarEdge documents: all 41 inverter registers match technical note 3.3, meter map without type deviations
-
-### 0.4.1 (2026-11-21)
-* (joergoss) fix: write every state once after the first poll, including values that are 0 from the start - such states stayed empty before (found on the live system)
 
 For older entries see [CHANGELOG_OLD.md](CHANGELOG_OLD.md).
 
