@@ -58,6 +58,8 @@ The adapter is being prepared for publication on npm. Until then, download a pac
 
 **Discharge limit state names:** `control.remote_control_discharge_limit` is the correctly spelled state. The historical `control.remote_control_dicharge_limit` remains available as a deprecated read/write alias for compatibility with existing scripts, visualisations and history configurations. Both states use the same register (0xE010) and always receive the same polled value; the misspelled state will only be removed in a future major release.
 
+**State quality:** Objects and history configurations are preserved even when values are unavailable. Auto-detected absent meter/battery slots and known legacy ids are set to `null` with quality `0x41` (`general_device_problem`). After three consecutive failures of a poll block, its states are set to `null` with quality `0x42` (`device_not_connected`). Successful reads restore the current value with quality `0x00` (`good`).
+
 ### Troubleshooting
 
 **Frequent errors at night or when the inverter changes state:** the inverter simply stops answering Modbus requests while it sleeps. The adapter retries with an increasing delay (up to 60 s) and only logs the first failure plus every 30th one, instead of flooding the log.
@@ -152,6 +154,9 @@ The ioBroker.admin interface will then be available at http://localhost:9981/
 Please refer to the [`dev-server` documentation](https://github.com/ioBroker/dev-server#command-line) for more details.
 
 ## Changelog
+### **WORK IN PROGRESS**
+* (joergoss) mark states of absent devices and repeatedly failed blocks unavailable with meaningful quality, restore good quality on successful reads, preserve objects/history (#34)
+
 ### 0.6.3 (2026-12-06)
 * (joergoss) treat OutOfSync as a protocol-fatal error: abort the cycle, discard the partial buffer and reconnect instead of skipping every remaining block and publishing mixed data (#33)
 

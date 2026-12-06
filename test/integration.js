@@ -9,7 +9,7 @@ function wait(ms) {
 
 async function waitFor(predicate, description, timeoutMs = 3000) {
 	const started = Date.now();
-	while (!predicate()) {
+	while (!(await predicate())) {
 		if (Date.now() - started > timeoutMs) {
 			throw new Error(`timeout waiting for ${description}`);
 		}
@@ -75,6 +75,29 @@ tests.integration(path.join(__dirname, ".."), {
 					}
 					await new Promise(resolve => server.close(resolve));
 				}
+			});
+		});
+		suite("State validity in ioBroker (issue #34)", (getHarness) => {
+			it("marks a legacy state unavailable without deleting its object", async function () {
+				this.timeout(10000);
+				const harness = getHarness();
+				const id = "solaredge-modbus.0.dc.I_DC_Power_value";
+				await harness.dbConnection.setObject(id, {
+					type: "state",
+					common: { name: "legacy DC power", type: "number", role: "value.power", read: true, write: false },
+					native: {},
+				});
+				await harness.dbConnection.setState(id, { val: -4720, ack: true, q: 0 });
+
+				await harness.startAdapterAndWait();
+				await waitFor(async () => {
+					const state = await harness.dbConnection.getState(id);
+					return state?.q === 0x41 && state.val === null;
+				}, "legacy state to become unavailable");
+
+				const object = await harness.dbConnection.getObject(id);
+				expect(object).to.exist;
+				expect(object.common.name).to.equal("legacy DC power");
 			});
 		});
 	},

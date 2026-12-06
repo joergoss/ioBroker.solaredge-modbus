@@ -8,6 +8,7 @@ import * as utils from "@iobroker/adapter-core";
 import { SolaredgeDataEntry } from "./solaredge/solaredgeModel";
 import { SolaredgeTCPModbus, DetectedDevices } from "./solaredge/solaredgeTCPModbus";
 import { splitIdFromAdapter, roleForUnit } from "./solaredge/solaredgeUtil";
+import { stateIsStale, STALE_BLOCK_THRESHOLD, STATE_QUALITY } from "./solaredge/stateValidity";
 import {
 	INVALID_CONFIG_RETRY_MS,
 	backoffDelayMs,
@@ -16,6 +17,9 @@ import {
 	validateConnectionConfig,
 	withConnectionDefaults,
 } from "./solaredge/connectionPolicy";
+
+/** Orphaned ids from the pre-refactor model; objects/history are preserved. */
+const LEGACY_UNAVAILABLE_STATE_IDS = ["dc.I_DC_Power_value", "dc.I_DC_Power_sf"];
 
 export class SolaredgeModbus extends utils.Adapter {
 
@@ -32,6 +36,10 @@ export class SolaredgeModbus extends utils.Adapter {
 	private infoConnectionState: boolean | undefined
 	/** First successful poll writes every state once, including zero values. */
 	private statesInitialized = false
+	/** Consecutive failures per poll block, reset after each successful read. */
+	private failedBlockCycles = new Map<string, number>()
+	/** States already marked unavailable, used to restore quality on success. */
+	private staleStateIds = new Set<string>()
 	/** Resolves when the main loop has really ended (used by onUnload). */
 	private mainLoopFinished?: Promise<void>
 	private mainLoopFinishedResolve?: () => void
@@ -170,6 +178,7 @@ export class SolaredgeModbus extends utils.Adapter {
 				await this.extendObjectAsync(key, { common });
 			}
 		}
+		await this.markLegacyStatesUnavailable()
 	}
 
 	/**
@@ -225,6 +234,9 @@ export class SolaredgeModbus extends utils.Adapter {
 					if (this.solaredge) {
 						this.solaredge.lastConnectedTimestamp = 0
 					}
+					if (this.consecutiveErrors >= STALE_BLOCK_THRESHOLD) {
+						await this.markAllStatesUnavailable()
+					}
 					const reason = formatError(e)
 					if (shouldLogConnectionError(this.consecutiveErrors)) {
 						this.log.error(`poll cycle failed (${this.consecutiveErrors} in a row): ${reason}`)
@@ -273,6 +285,62 @@ export class SolaredgeModbus extends utils.Adapter {
 			// unplugged keeps its old states instead of losing its history
 			await this.initObjects()
 		}
+		await this.markMissingDevicesUnavailable()
+	}
+
+	/** Updates consecutive block failures using the last completed poll attempt. */
+	private updateFailedBlockCycles(): void {
+		if (!this.solaredge) {
+			return
+		}
+		const failed = this.solaredge.lastPollFailedBlocks
+		for (const label of new Set([...this.failedBlockCycles.keys(), ...failed])) {
+			this.failedBlockCycles.set(label, failed.has(label) ? (this.failedBlockCycles.get(label) ?? 0) + 1 : 0)
+		}
+	}
+
+	/** Marks every currently configured state after repeated full poll failures. */
+	private async markAllStatesUnavailable(): Promise<void> {
+		if (!this.solaredge) {
+			return
+		}
+		for (const key of Object.keys(this.solaredge.SolaredgeData)) {
+			if (this.isDeviceConfigured(key)) {
+				await this.markStateUnavailable(key)
+			}
+		}
+	}
+
+	/** Marks slots that auto detection proved absent without deleting objects. */
+	private async markMissingDevicesUnavailable(): Promise<void> {
+		if (!this.solaredge || !this.mainLoopRunning) {
+			return
+		}
+		for (const key of Object.keys(this.solaredge.SolaredgeData)) {
+			if (!this.isDeviceConfigured(key)) {
+				await this.markStateUnavailable(key, STATE_QUALITY.generalDeviceProblem)
+			}
+		}
+	}
+
+	/** Marks known orphaned ids once, preserving their objects and history. */
+	private async markLegacyStatesUnavailable(): Promise<void> {
+		for (const key of LEGACY_UNAVAILABLE_STATE_IDS) {
+			await this.markStateUnavailable(key, STATE_QUALITY.generalDeviceProblem)
+		}
+	}
+
+	/** Writes an unavailable value once; a successful later poll restores q=0. */
+	private async markStateUnavailable(key: string, quality: ioBroker.StateQuality = STATE_QUALITY.deviceNotConnected): Promise<void> {
+		if (!this.mainLoopRunning || this.staleStateIds.has(key)) {
+			return
+		}
+		const object = await this.getObjectAsync(key)
+		if (!object) {
+			return
+		}
+		await this.setStateAsync(key, { val: null, ack: true, q: quality })
+		this.staleStateIds.add(key)
 	}
 
 	/**
@@ -350,6 +418,7 @@ export class SolaredgeModbus extends utils.Adapter {
 		if (!this.mainLoopRunning) {
 			return
 		}
+		this.updateFailedBlockCycles()
 
 		for (const [key, value] of Object.entries(this.solaredge.SolaredgeData)) {
 			if (!this.mainLoopRunning) {
@@ -361,16 +430,24 @@ export class SolaredgeModbus extends utils.Adapter {
 			if (!this.isDeviceConfigured(key)) {
 				continue
 			}
+			if (stateIsStale(key, this.failedBlockCycles)) {
+				await this.markStateUnavailable(key)
+				continue
+			}
+			const wasStale = this.staleStateIds.has(key)
 			const v = value as SolaredgeDataEntry;
 			// The value/valueOld comparison alone never wrote a state whose value
 			// is 0 from the start (0 === 0), so such states stayed empty forever.
-			if (!this.statesInitialized || v.value !== v.valueOld) {
+			// A stale state is also written after recovery to restore good quality.
+			if (!this.statesInitialized || v.value !== v.valueOld || wasStale) {
 				this.log.debug("setState: " + key +" : " + v.value)
 
 				await this.setStateAsync(key, {
 					val: v.value,
-					ack: true
+					ack: true,
+					q: 0,
 				});
+				this.staleStateIds.delete(key)
 			}
 		}
 		this.statesInitialized = true
