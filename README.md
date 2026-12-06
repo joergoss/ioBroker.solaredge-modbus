@@ -152,6 +152,9 @@ The ioBroker.admin interface will then be available at http://localhost:9981/
 Please refer to the [`dev-server` documentation](https://github.com/ioBroker/dev-server#command-line) for more details.
 
 ## Changelog
+### **WORK IN PROGRESS**
+* (joergoss) treat OutOfSync as a protocol-fatal error: abort the cycle, discard the partial buffer and reconnect instead of skipping every remaining block and publishing mixed data (#33)
+
 ### 0.6.2 (2026-12-06)
 * (joergoss) fix shutdown during in-flight Modbus I/O: close cancels pending connects/requests and inter-request pauses immediately, preserves jsmodbus close cleanup, no new unload timer, no post-shutdown backoff or state writes (#31)
 

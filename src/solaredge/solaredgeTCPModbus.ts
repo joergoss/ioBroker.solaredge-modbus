@@ -55,6 +55,24 @@ export class ConnectionClosedError extends Error {
 	}
 }
 
+/** A response cannot be assigned to the request that produced it. */
+export class OutOfSyncError extends Error {
+	constructor() {
+		super("modbus response out of sync");
+		this.name = "OutOfSyncError";
+	}
+}
+
+/** jsmodbus reports this as a plain object, not necessarily as an Error instance. */
+function isOutOfSyncError(error: unknown): boolean {
+	if (typeof error !== "object" || error === null) {
+		return false
+	}
+	const candidate = error as { err?: unknown, message?: unknown }
+	return candidate.err === "OutOfSync" ||
+		(typeof candidate.message === "string" && candidate.message.includes("OutOfSync"))
+}
+
 export class SolaredgeTCPModbus {
 	log: ioBroker.Logger
 	bufferSize = 0xFFFF
@@ -184,7 +202,11 @@ export class SolaredgeTCPModbus {
 				// A timeout or deliberate close invalidates the whole operation.
 				// In particular, onUnload must not continue through the remaining
 				// blocks and eventually write states with a closing database (#31).
-				if (e instanceof RequestTimeoutError || e instanceof ConnectionClosedError) {
+				if (isOutOfSyncError(e)) {
+					this.close()
+					throw new OutOfSyncError()
+				}
+				if (e instanceof OutOfSyncError || e instanceof RequestTimeoutError || e instanceof ConnectionClosedError) {
 					this.close()
 					throw e
 				}
@@ -229,7 +251,11 @@ export class SolaredgeTCPModbus {
 					this.log.info(`no battery at slot ${slot}: ${result.reason}`)
 				}
 			} catch (e) {
-				if (e instanceof RequestTimeoutError || e instanceof ConnectionClosedError) {
+				if (isOutOfSyncError(e)) {
+					this.close()
+					throw new OutOfSyncError()
+				}
+				if (e instanceof OutOfSyncError || e instanceof RequestTimeoutError || e instanceof ConnectionClosedError) {
 					this.close()
 					throw e
 				}
@@ -253,7 +279,11 @@ export class SolaredgeTCPModbus {
 					this.log.info(`no meter at slot ${slot}: ${result.reason}`)
 				}
 			} catch (e) {
-				if (e instanceof RequestTimeoutError || e instanceof ConnectionClosedError) {
+				if (isOutOfSyncError(e)) {
+					this.close()
+					throw new OutOfSyncError()
+				}
+				if (e instanceof OutOfSyncError || e instanceof RequestTimeoutError || e instanceof ConnectionClosedError) {
 					this.close()
 					throw e
 				}
@@ -371,6 +401,12 @@ export class SolaredgeTCPModbus {
 					timer = this.timers.setTimeout(() => reject(new RequestTimeoutError(label, timeoutMs)), timeoutMs)
 				}),
 			])
+		} catch (e) {
+			if (isOutOfSyncError(e)) {
+				this.close()
+				throw new OutOfSyncError()
+			}
+			throw e
 		} finally {
 			if (timer !== undefined) this.timers.clearTimeout(timer)
 			if (rejectPending) {

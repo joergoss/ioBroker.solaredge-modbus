@@ -5,10 +5,10 @@
 
 import { expect } from "chai";
 import * as net from "net";
-import { SolaredgeTCPModbus, RequestTimeoutError, ConnectionClosedError } from "./solaredgeTCPModbus";
+import { SolaredgeTCPModbus, RequestTimeoutError, ConnectionClosedError, OutOfSyncError } from "./solaredgeTCPModbus";
 import identificationCapture from "./realDeviceIdentification.json";
 
-type ServerMode = "normal" | "silent" | "exception";
+type ServerMode = "normal" | "silent" | "exception" | "outofsync";
 
 /** Minimal modbus TCP responder for read holding registers (function 0x03). */
 class TestModbusServer {
@@ -49,13 +49,21 @@ class TestModbusServer {
 						pdu.writeUInt8(0x10, 0);
 						pdu.writeUInt16BE(start, 1);
 						pdu.writeUInt16BE(count, 3);
-						socket.write(this.frame(tid, unit, pdu));
+						const responseTid = (this.behaviour.get(start) ?? "normal") === "outofsync" ? (tid + 1) & 0xFFFF : tid;
+						socket.write(this.frame(responseTid, unit, pdu));
 						continue;
 					}
 					this.requests.push({ start, length: count });
 					const mode = this.behaviour.get(start) ?? "normal";
 					if (mode === "silent") {
 						continue; // never answer -> client must time out
+					}
+					if (mode === "outofsync") {
+						// Valid frame, but the transaction id belongs to a different
+						// request. jsmodbus rejects this as OutOfSync.
+						const data = Buffer.alloc(count * 2);
+						socket.write(this.frame((tid + 1) & 0xFFFF, unit, Buffer.concat([Buffer.from([0x03, count * 2]), data])));
+						continue;
 					}
 					if (mode === "exception") {
 						const pdu = Buffer.from([0x83, 0x02]); // illegal data address
@@ -170,6 +178,37 @@ describe("SolaredgeTCPModbus persistent connection (issue #13)", () => {
 		// all other blocks were still read
 		expect(server.requests.some(r => r.start === 0)).to.be.true;
 		expect(server.requests.some(r => r.start === 40123)).to.be.true;
+	});
+
+	it("discards an out-of-sync session without decoding a partial buffer (issue #33)", async () => {
+		server.behaviour.set(0, "outofsync");
+		let decodeCalls = 0;
+		const originalUpdate = adapter.updateSolaredgeData.bind(adapter);
+		adapter.updateSolaredgeData = async hr => {
+			decodeCalls++;
+			return originalUpdate(hr);
+		};
+		const warnings: string[] = [];
+		adapter.log.warn = (message: string) => { warnings.push(message); };
+
+		let thrown: unknown;
+		try {
+			await adapter.readAndWrite(config(server.port));
+		} catch (e) {
+			thrown = e;
+		}
+
+		expect(thrown, "a response with the wrong transaction id is connection-fatal").to.be.instanceOf(OutOfSyncError);
+		expect(adapter.isConnected()).to.be.false;
+		expect(server.requests, "no further block may start after OutOfSync").to.have.length(1);
+		expect(decodeCalls, "the partial buffer must not be decoded").to.equal(0);
+		expect(warnings, "one fatal error instead of a warning per remaining block").to.be.empty;
+
+		server.behaviour.set(0, "normal");
+		await adapter.readAndWrite(config(server.port));
+		expect(server.connections, "the next cycle uses a fresh session").to.equal(2);
+		expect(decodeCalls, "a valid cycle is decoded again").to.equal(1);
+		expect(adapter.SolaredgeData["common.C_DeviceAddress"].value).to.equal(68);
 	});
 
 	it("times out an unanswered request, drops the session and reconnects", async () => {
@@ -288,6 +327,45 @@ describe("SolaredgeTCPModbus persistent connection (issue #13)", () => {
 		// the read cycle still happened afterwards on the same session
 		expect(server.connections).to.equal(1);
 		expect(server.requests.some(r => r.start === 0)).to.be.true;
+	});
+
+	it("closes the session after an out-of-sync control write (issue #33)", async () => {
+		server.behaviour.set(0xE004, "outofsync");
+		adapter.sendHoldingRegisterQueue.push({ register: 0xE004, value: Buffer.from([0x00, 0x01]) });
+		let thrown: unknown;
+		try {
+			await adapter.readAndWrite(config(server.port));
+		} catch (e) {
+			thrown = e;
+		}
+		expect(thrown).to.be.instanceOf(OutOfSyncError);
+		expect(adapter.isConnected()).to.be.false;
+		expect(server.requests, "no register read may start after the failed write").to.be.empty;
+
+		server.behaviour.set(0xE004, "normal");
+		await adapter.readAndWrite(config(server.port));
+		expect(server.connections).to.equal(2);
+	});
+
+	it("aborts auto detection on OutOfSync instead of treating every slot as absent (issue #33)", async () => {
+		server.behaviour.set(0xE100, "outofsync");
+		let thrown: unknown;
+		try {
+			await adapter.detectDevices(config(server.port));
+		} catch (e) {
+			thrown = e;
+		}
+		expect(thrown).to.be.instanceOf(OutOfSyncError);
+		expect(adapter.isConnected()).to.be.false;
+
+		for (const block of Object.values(identificationCapture.blocks)) {
+			server.capture.set(block.start, Buffer.from(block.hex, "hex"));
+		}
+		server.behaviour.set(0xE100, "normal");
+		const detected = await adapter.detectDevices(config(server.port));
+		expect(detected.batteries).to.deep.equal([1]);
+		expect(detected.meters).to.deep.equal([1]);
+		expect(server.connections).to.equal(2);
 	});
 
 	it("auto detection finds only populated slots and polls just those", async () => {

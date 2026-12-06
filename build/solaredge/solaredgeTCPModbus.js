@@ -34,7 +34,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.SolaredgeTCPModbus = exports.ConnectionClosedError = exports.RequestTimeoutError = void 0;
+exports.SolaredgeTCPModbus = exports.OutOfSyncError = exports.ConnectionClosedError = exports.RequestTimeoutError = void 0;
 const net = __importStar(require("node:net"));
 const solaredgeModel_1 = require("./solaredgeModel");
 const connectionPolicy_1 = require("./connectionPolicy");
@@ -65,6 +65,23 @@ class ConnectionClosedError extends Error {
     }
 }
 exports.ConnectionClosedError = ConnectionClosedError;
+/** A response cannot be assigned to the request that produced it. */
+class OutOfSyncError extends Error {
+    constructor() {
+        super("modbus response out of sync");
+        this.name = "OutOfSyncError";
+    }
+}
+exports.OutOfSyncError = OutOfSyncError;
+/** jsmodbus reports this as a plain object, not necessarily as an Error instance. */
+function isOutOfSyncError(error) {
+    if (typeof error !== "object" || error === null) {
+        return false;
+    }
+    const candidate = error;
+    return candidate.err === "OutOfSync" ||
+        (typeof candidate.message === "string" && candidate.message.includes("OutOfSync"));
+}
 class SolaredgeTCPModbus {
     constructor(log, timers = systemTimers) {
         this.timers = timers;
@@ -168,7 +185,11 @@ class SolaredgeTCPModbus {
                 // A timeout or deliberate close invalidates the whole operation.
                 // In particular, onUnload must not continue through the remaining
                 // blocks and eventually write states with a closing database (#31).
-                if (e instanceof RequestTimeoutError || e instanceof ConnectionClosedError) {
+                if (isOutOfSyncError(e)) {
+                    this.close();
+                    throw new OutOfSyncError();
+                }
+                if (e instanceof OutOfSyncError || e instanceof RequestTimeoutError || e instanceof ConnectionClosedError) {
                     this.close();
                     throw e;
                 }
@@ -212,7 +233,11 @@ class SolaredgeTCPModbus {
                 }
             }
             catch (e) {
-                if (e instanceof RequestTimeoutError || e instanceof ConnectionClosedError) {
+                if (isOutOfSyncError(e)) {
+                    this.close();
+                    throw new OutOfSyncError();
+                }
+                if (e instanceof OutOfSyncError || e instanceof RequestTimeoutError || e instanceof ConnectionClosedError) {
                     this.close();
                     throw e;
                 }
@@ -237,7 +262,11 @@ class SolaredgeTCPModbus {
                 }
             }
             catch (e) {
-                if (e instanceof RequestTimeoutError || e instanceof ConnectionClosedError) {
+                if (isOutOfSyncError(e)) {
+                    this.close();
+                    throw new OutOfSyncError();
+                }
+                if (e instanceof OutOfSyncError || e instanceof RequestTimeoutError || e instanceof ConnectionClosedError) {
                     this.close();
                     throw e;
                 }
@@ -346,6 +375,13 @@ class SolaredgeTCPModbus {
                     timer = this.timers.setTimeout(() => reject(new RequestTimeoutError(label, timeoutMs)), timeoutMs);
                 }),
             ]);
+        }
+        catch (e) {
+            if (isOutOfSyncError(e)) {
+                this.close();
+                throw new OutOfSyncError();
+            }
+            throw e;
         }
         finally {
             if (timer !== undefined)
