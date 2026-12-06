@@ -36,6 +36,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.SolaredgeModbus = void 0;
 // The adapter-core module gives you access to the core ioBroker functions
 // you need to create an adapter
 const utils = __importStar(require("@iobroker/adapter-core"));
@@ -73,13 +74,21 @@ class SolaredgeModbus extends utils.Adapter {
         if (this.config.auto_detect_devices === true && !(0, connectionPolicy_1.validateConnectionConfig)(this.config)) {
             try {
                 await this.runAutoDetection();
-                this.startRedetection();
+                if (this.mainLoopRunning) {
+                    this.startRedetection();
+                }
             }
             catch (e) {
                 this.log.warn(`auto detection failed, falling back to configured meter_count/battery_count: ${(0, connectionPolicy_1.formatError)(e)}`);
             }
         }
+        if (!this.mainLoopRunning) {
+            return;
+        }
         await this.initObjects();
+        if (!this.mainLoopRunning) {
+            return;
+        }
         this.subscribeStates("control.*");
         this.startWatchDog();
         this.mainLoop();
@@ -88,7 +97,7 @@ class SolaredgeModbus extends utils.Adapter {
      * Is called when adapter shuts down - callback has to be called under any circumstances!
      */
     async onUnload(callback) {
-        var _a;
+        var _a, _b;
         try {
             this.mainLoopRunning = false;
             if (this.watchDogInterval) {
@@ -109,24 +118,31 @@ class SolaredgeModbus extends utils.Adapter {
                 this.mainLoopSleepResolve();
                 this.mainLoopSleepResolve = undefined;
             }
-            // Wait for an in-flight poll cycle before the databases are closed.
-            // Writing states after unload was the source of "DB closed" (#2).
-            if (this.mainLoopFinished) {
-                await Promise.race([
-                    this.mainLoopFinished,
-                    new Promise(resolve => { this.setTimeout(resolve, 2000); }),
-                ]);
-            }
+            // Close first so an in-flight connect/request is rejected immediately.
+            // Starting another framework timer here produced shutdown warnings and
+            // the old 2 s race could exceed the host's stop timeout (#31).
             (_a = this.solaredge) === null || _a === void 0 ? void 0 : _a.close();
+            // Still wait for the loop itself to finish before the databases close.
+            // This preserves the "no state writes after unload" guarantee (#2).
+            if (this.mainLoopFinished) {
+                await this.mainLoopFinished;
+            }
         }
         finally {
+            (_b = this.solaredge) === null || _b === void 0 ? void 0 : _b.close();
             callback();
         }
     }
     async initObjects() {
+        if (!this.mainLoopRunning) {
+            return;
+        }
         await this.initConnectionInfoObject();
         if (this.solaredge) {
             for (const [key, value] of Object.entries(this.solaredge.SolaredgeData)) {
+                if (!this.mainLoopRunning) {
+                    return;
+                }
                 if (!this.isDeviceConfigured(key)) {
                     continue;
                 }
@@ -183,6 +199,8 @@ class SolaredgeModbus extends utils.Adapter {
                 const configProblem = (0, connectionPolicy_1.validateConnectionConfig)(this.config);
                 if (configProblem) {
                     this.reportConfigProblem(configProblem);
+                    if (!this.mainLoopRunning)
+                        break;
                     await this.sleep(connectionPolicy_1.INVALID_CONFIG_RETRY_MS);
                     continue;
                 }
@@ -193,12 +211,18 @@ class SolaredgeModbus extends utils.Adapter {
                 let delay = (0, connectionPolicy_1.withConnectionDefaults)(this.config).main_loop_pause;
                 try {
                     await this.updateStates();
+                    if (!this.mainLoopRunning)
+                        break;
                     if (this.consecutiveErrors > 0) {
                         this.log.info(`connection to ${this.config.hostname} restored after ${this.consecutiveErrors} failed poll cycle(s)`);
                     }
                     this.consecutiveErrors = 0;
                 }
                 catch (e) {
+                    // onUnload deliberately rejects an in-flight operation. Do not
+                    // turn that into an error/backoff cycle with another timer (#31).
+                    if (!this.mainLoopRunning)
+                        break;
                     this.consecutiveErrors++;
                     if (this.solaredge) {
                         this.solaredge.lastConnectedTimestamp = 0;
@@ -212,6 +236,8 @@ class SolaredgeModbus extends utils.Adapter {
                     }
                     delay = (0, connectionPolicy_1.backoffDelayMs)(delay, this.consecutiveErrors);
                 }
+                if (!this.mainLoopRunning)
+                    break;
                 this.log.debug("sleep: " + delay);
                 await this.sleep(delay);
             }
@@ -233,10 +259,13 @@ class SolaredgeModbus extends utils.Adapter {
     }
     /** Runs auto detection and creates objects for newly appeared devices. */
     async runAutoDetection() {
-        if (!this.solaredge) {
+        if (!this.solaredge || !this.mainLoopRunning) {
             return;
         }
         const detected = await this.solaredge.detectDevices(this.config);
+        if (!this.mainLoopRunning) {
+            return;
+        }
         this.solaredge.detectedDevices = detected;
         const changed = JSON.stringify(detected) !== JSON.stringify(this.detectedDevices);
         this.detectedDevices = detected;
@@ -299,6 +328,9 @@ class SolaredgeModbus extends utils.Adapter {
         }, 5000);
     }
     async sleep(ms) {
+        if (!this.mainLoopRunning) {
+            return;
+        }
         return new Promise(resolve => {
             this.mainLoopSleepResolve = resolve;
             this.mainLoopSleepTimeout = this.setTimeout(() => {
@@ -315,7 +347,13 @@ class SolaredgeModbus extends utils.Adapter {
         // Errors are handled (and throttled) by mainLoop, so they carry a real
         // message instead of "ERROR - {}".
         await this.solaredge.readAndWrite(this.config);
+        if (!this.mainLoopRunning) {
+            return;
+        }
         for (const [key, value] of Object.entries(this.solaredge.SolaredgeData)) {
+            if (!this.mainLoopRunning) {
+                return;
+            }
             // Same filter as initObjects: never write states for devices that are
             // not configured/detected. Otherwise ioBroker warns about states with
             // no existing object for every unpopulated meter/battery slot.
@@ -340,6 +378,9 @@ class SolaredgeModbus extends utils.Adapter {
      */
     onStateChange(id, state) {
         var _a, _b;
+        if (!this.mainLoopRunning) {
+            return;
+        }
         try {
             if (state) {
                 // The state was changed
@@ -386,9 +427,12 @@ class SolaredgeModbus extends utils.Adapter {
         await this.setStateAsync("info.connection", state, true);
     }
 }
+exports.SolaredgeModbus = SolaredgeModbus;
 if (require.main !== module) {
     // Export the constructor in compact mode
     module.exports = (options) => new SolaredgeModbus(options);
+    // Named export for isolated lifecycle tests; the compact-mode factory stays unchanged.
+    module.exports.SolaredgeModbus = SolaredgeModbus;
 }
 else {
     // otherwise start the instance directly

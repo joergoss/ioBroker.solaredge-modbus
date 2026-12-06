@@ -5,7 +5,7 @@
 
 import { expect } from "chai";
 import * as net from "net";
-import { SolaredgeTCPModbus, RequestTimeoutError } from "./solaredgeTCPModbus";
+import { SolaredgeTCPModbus, RequestTimeoutError, ConnectionClosedError } from "./solaredgeTCPModbus";
 import identificationCapture from "./realDeviceIdentification.json";
 
 type ServerMode = "normal" | "silent" | "exception";
@@ -117,6 +117,16 @@ function config(port: number): ioBroker.AdapterConfig {
 	} as ioBroker.AdapterConfig;
 }
 
+async function waitFor(predicate: () => boolean, description: string, timeoutMs = 1000): Promise<void> {
+	const started = Date.now();
+	while (!predicate()) {
+		if (Date.now() - started > timeoutMs) {
+			throw new Error(`timeout waiting for ${description}`);
+		}
+		await new Promise(resolve => setTimeout(resolve, 5));
+	}
+}
+
 describe("SolaredgeTCPModbus persistent connection (issue #13)", () => {
 	let server: TestModbusServer;
 	let adapter: SolaredgeTCPModbus;
@@ -179,6 +189,52 @@ describe("SolaredgeTCPModbus persistent connection (issue #13)", () => {
 		await adapter.readAndWrite(config(server.port));
 		expect(adapter.isConnected()).to.be.true;
 		expect(server.connections).to.equal(2);
+	});
+
+	it("aborts an unanswered request immediately on close and can reconnect (issue #31)", async () => {
+		server.behaviour.set(0, "silent");
+		const slowConfig = config(server.port);
+		slowConfig.connection_timeout = 5000;
+		let thrown: unknown;
+		const polling = adapter.readAndWrite(slowConfig).catch(e => { thrown = e; });
+		await waitFor(() => server.requests.some(r => r.start === 0), "the silent request");
+
+		const closedAt = Date.now();
+		adapter.close();
+		await polling;
+
+		expect(thrown, "close must settle the pending read, not wait for its 5 s timeout").to.be.instanceOf(ConnectionClosedError);
+		expect(Date.now() - closedAt).to.be.lessThan(1000);
+		expect(adapter.isConnected()).to.be.false;
+
+		// close() is a cancellation boundary, not a permanent disabled state.
+		server.behaviour.set(0, "normal");
+		await adapter.readAndWrite(config(server.port));
+		expect(adapter.isConnected()).to.be.true;
+		expect(server.connections).to.equal(2);
+	});
+
+	it("aborts a pending TCP connect on close (issue #31)", async () => {
+		const originalConnect = net.Socket.prototype.connect;
+		let thrown: unknown;
+		try {
+			// A real Socket with a connect() that never emits "connect" gives us
+			// the missing handshake without depending on external network timing.
+			net.Socket.prototype.connect = function(this: net.Socket) { return this; };
+			const slowConfig = config(server.port);
+			slowConfig.connection_timeout = 5000;
+			const connecting = adapter.readAndWrite(slowConfig).catch(e => { thrown = e; });
+
+			const closedAt = Date.now();
+			adapter.close();
+			await connecting;
+
+			expect(thrown, "close must reject the pending openConnection promise").to.be.instanceOf(ConnectionClosedError);
+			expect(Date.now() - closedAt).to.be.lessThan(1000);
+			expect(adapter.isConnected()).to.be.false;
+		} finally {
+			net.Socket.prototype.connect = originalConnect;
+		}
 	});
 
 	it("reconnects when the peer closes the session between cycles", async () => {

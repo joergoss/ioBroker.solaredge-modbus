@@ -34,7 +34,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.SolaredgeTCPModbus = exports.RequestTimeoutError = void 0;
+exports.SolaredgeTCPModbus = exports.ConnectionClosedError = exports.RequestTimeoutError = void 0;
 const net = __importStar(require("node:net"));
 const solaredgeModel_1 = require("./solaredgeModel");
 const connectionPolicy_1 = require("./connectionPolicy");
@@ -57,11 +57,22 @@ class RequestTimeoutError extends Error {
     }
 }
 exports.RequestTimeoutError = RequestTimeoutError;
+/** The adapter or peer deliberately closed the session during an operation. */
+class ConnectionClosedError extends Error {
+    constructor() {
+        super("modbus connection closed");
+        this.name = "ConnectionClosedError";
+    }
+}
+exports.ConnectionClosedError = ConnectionClosedError;
 class SolaredgeTCPModbus {
     constructor(log, timers = systemTimers) {
         this.timers = timers;
         this.bufferSize = 0xFFFF;
         this.buf = Buffer.alloc(this.bufferSize * 2);
+        /** Set by close() so no further blocks start after a shutdown/connection loss. */
+        this.closeRequested = false;
+        this.pendingRequestRejects = new Set();
         /** When enabled, every polled block is logged as raw hex for bug reports. */
         this.logRawRegisters = false;
         this.SolaredgeData = new solaredgeModel_1.SolaredgeModel();
@@ -74,6 +85,11 @@ class SolaredgeTCPModbus {
     }
     async sleep(ms) {
         return new Promise(resolve => this.timers.setTimeout(resolve, ms));
+    }
+    throwIfCloseRequested() {
+        if (this.closeRequested) {
+            throw new ConnectionClosedError();
+        }
     }
     async updateSolaredgeData(hr) {
         const tmd = hr;
@@ -100,7 +116,9 @@ class SolaredgeTCPModbus {
         const config = (0, connectionPolicy_1.withConnectionDefaults)(adapterConfig);
         this.logRawRegisters = adapterConfig.log_raw_registers === true;
         const client = await this.ensureConnected(config);
+        this.throwIfCloseRequested();
         while (this.sendHoldingRegisterQueue.length > 0) {
+            this.throwIfCloseRequested();
             // FIFO, not pop(): queued control commands must keep their order,
             // otherwise e.g. a later limit is applied before an earlier mode.
             const item = this.sendHoldingRegisterQueue.shift();
@@ -108,6 +126,7 @@ class SolaredgeTCPModbus {
             const response = await this.withTimeout(client.writeMultipleRegisters(item === null || item === void 0 ? void 0 : item.register, item === null || item === void 0 ? void 0 : item.value), "write", config.connection_timeout);
             this.log.debug("response writeMultipleRegisters " + JSON.stringify(response));
             await this.sleep(config.com_wait_pause);
+            this.throwIfCloseRequested();
         }
         const planOptions = { ...adapterConfig };
         const detected = this.detectedDevices;
@@ -116,14 +135,15 @@ class SolaredgeTCPModbus {
             planOptions.battery_slots = detected.batteries;
         }
         for (const block of (0, pollPlan_1.buildPollPlan)(planOptions)) {
+            this.throwIfCloseRequested();
             try {
                 await this.readHoldingRegisterBlock(client, block, config.connection_timeout);
             }
             catch (e) {
-                // A timeout or a broken connection invalidates the whole session:
-                // drop it so the next cycle reconnects, and let mainLoop apply
-                // its throttled logging and backoff.
-                if (e instanceof RequestTimeoutError) {
+                // A timeout or deliberate close invalidates the whole operation.
+                // In particular, onUnload must not continue through the remaining
+                // blocks and eventually write states with a closing database (#31).
+                if (e instanceof RequestTimeoutError || e instanceof ConnectionClosedError) {
                     this.close();
                     throw e;
                 }
@@ -134,7 +154,9 @@ class SolaredgeTCPModbus {
                 continue;
             }
             await this.sleep(config.com_wait_pause);
+            this.throwIfCloseRequested();
         }
+        this.throwIfCloseRequested();
         await this.updateSolaredgeData(this.buf);
     }
     /**
@@ -145,9 +167,11 @@ class SolaredgeTCPModbus {
     async detectDevices(adapterConfig) {
         const config = (0, connectionPolicy_1.withConnectionDefaults)(adapterConfig);
         const client = await this.ensureConnected(config);
+        this.throwIfCloseRequested();
         const detected = { meters: [], batteries: [] };
         const batterySerials = new Set();
         for (let slot = 1; slot <= deviceSpecs_1.BATTERY_BASE_ADDRESSES.length; slot++) {
+            this.throwIfCloseRequested();
             const base = deviceSpecs_1.BATTERY_BASE_ADDRESSES[slot - 1];
             try {
                 await this.readHoldingRegisterBlock(client, { start: base, length: deviceDetection_1.IDENTIFICATION_BLOCK_LENGTH, label: `detect-battery${slot}` }, config.connection_timeout);
@@ -163,15 +187,17 @@ class SolaredgeTCPModbus {
                 }
             }
             catch (e) {
-                if (e instanceof RequestTimeoutError) {
+                if (e instanceof RequestTimeoutError || e instanceof ConnectionClosedError) {
                     this.close();
                     throw e;
                 }
                 this.log.info(`battery slot ${slot} not readable, treating as absent: ${e instanceof Error ? e.message : JSON.stringify(e)}`);
             }
             await this.sleep(config.com_wait_pause);
+            this.throwIfCloseRequested();
         }
         for (let slot = 1; slot <= deviceSpecs_1.METER_BASE_ADDRESSES.length; slot++) {
+            this.throwIfCloseRequested();
             const base = deviceSpecs_1.METER_BASE_ADDRESSES[slot - 1];
             try {
                 await this.readHoldingRegisterBlock(client, { start: base, length: deviceDetection_1.IDENTIFICATION_BLOCK_LENGTH, label: `detect-meter${slot}` }, config.connection_timeout);
@@ -186,13 +212,14 @@ class SolaredgeTCPModbus {
                 }
             }
             catch (e) {
-                if (e instanceof RequestTimeoutError) {
+                if (e instanceof RequestTimeoutError || e instanceof ConnectionClosedError) {
                     this.close();
                     throw e;
                 }
                 this.log.info(`meter slot ${slot} not readable, treating as absent: ${e instanceof Error ? e.message : JSON.stringify(e)}`);
             }
             await this.sleep(config.com_wait_pause);
+            this.throwIfCloseRequested();
         }
         return detected;
     }
@@ -211,6 +238,7 @@ class SolaredgeTCPModbus {
         return this.client;
     }
     openConnection(config) {
+        this.closeRequested = false;
         return new Promise((resolve, reject) => {
             const netSocket = new net.Socket();
             this.socket = netSocket;
@@ -229,14 +257,18 @@ class SolaredgeTCPModbus {
                     return;
                 settled = true;
                 clearConnectionTimeout();
+                if (this.pendingConnectionReject === fail) {
+                    this.pendingConnectionReject = undefined;
+                }
                 this.close();
                 reject(reason);
             };
+            this.pendingConnectionReject = fail;
             timeoutRef = this.timers.setTimeout(() => {
                 fail(new Error(`Connection timeout after ${config.connection_timeout} ms (${config.hostname}:${config.port})`));
             }, config.connection_timeout);
-            // If the peer drops the session later on, just forget the client.
-            // The next poll cycle will reconnect; no unhandled rejection here.
+            // If the peer drops the session later on, abort outstanding work and
+            // forget the client. The next poll cycle will reconnect cleanly.
             netSocket.on("error", (err) => {
                 this.log.debug(`socket error: ${err.message}`);
                 if (!settled) {
@@ -248,8 +280,7 @@ class SolaredgeTCPModbus {
             });
             netSocket.on("close", () => {
                 if (this.socket === netSocket) {
-                    this.socket = undefined;
-                    this.client = undefined;
+                    this.close();
                 }
             });
             netSocket.on("timeout", () => {
@@ -261,6 +292,9 @@ class SolaredgeTCPModbus {
                     return;
                 settled = true;
                 clearConnectionTimeout();
+                if (this.pendingConnectionReject === fail) {
+                    this.pendingConnectionReject = undefined;
+                }
                 this.lastConnectedTimestamp = Date.now();
                 this.log.debug(`connected to ${config.hostname}:${config.port} (unit ${config.unitId})`);
                 resolve();
@@ -274,13 +308,16 @@ class SolaredgeTCPModbus {
             });
         });
     }
-    /** Bounds a single modbus request; an unanswered request hangs otherwise. */
+    /** Bounds a single modbus request and makes it cancellable by close(). */
     async withTimeout(request, label, timeoutMs) {
         let timer = undefined;
+        let rejectPending;
         try {
             return await Promise.race([
                 request,
                 new Promise((_resolve, reject) => {
+                    rejectPending = reject;
+                    this.pendingRequestRejects.add(reject);
                     timer = this.timers.setTimeout(() => reject(new RequestTimeoutError(label, timeoutMs)), timeoutMs);
                 }),
             ]);
@@ -288,6 +325,9 @@ class SolaredgeTCPModbus {
         finally {
             if (timer !== undefined)
                 this.timers.clearTimeout(timer);
+            if (rejectPending) {
+                this.pendingRequestRejects.delete(rejectPending);
+            }
         }
     }
     async readHoldingRegisterBlock(client, block, timeoutMs) {
@@ -303,16 +343,26 @@ class SolaredgeTCPModbus {
         }
     }
     /**
-     * Closes the connection and forgets the client. Safe to call repeatedly.
+     * Closes the connection and aborts pending work. Safe to call repeatedly.
      * The next poll cycle transparently opens a fresh connection.
      */
     close() {
+        this.closeRequested = true;
         const socket = this.socket;
         this.socket = undefined;
         this.client = undefined;
+        this.lastConnectedTimestamp = 0;
+        const rejectConnection = this.pendingConnectionReject;
+        this.pendingConnectionReject = undefined;
+        const requestRejects = [...this.pendingRequestRejects];
+        this.pendingRequestRejects.clear();
         if (socket) {
             socket.removeAllListeners();
             socket.destroy();
+        }
+        rejectConnection === null || rejectConnection === void 0 ? void 0 : rejectConnection(new ConnectionClosedError());
+        for (const reject of requestRejects) {
+            reject(new ConnectionClosedError());
         }
     }
     /** Test/inspection helper: whether a persistent session is currently held. */
