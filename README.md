@@ -152,6 +152,9 @@ The ioBroker.admin interface will then be available at http://localhost:9981/
 Please refer to the [`dev-server` documentation](https://github.com/ioBroker/dev-server#command-line) for more details.
 
 ## Changelog
+### **WORK IN PROGRESS**
+* (joergoss) fix shutdown during in-flight Modbus I/O: close cancels pending connects/requests and inter-request pauses immediately, preserves jsmodbus close cleanup, no new unload timer, no post-shutdown backoff or state writes (#31)
+
 ### 0.6.1 (2026-12-05)
 * (joergoss) add correctly spelled `control.remote_control_discharge_limit`; keep `control.remote_control_dicharge_limit` as a deprecated read/write alias (#27)
 
