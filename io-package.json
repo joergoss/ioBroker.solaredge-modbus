@@ -1,8 +1,12 @@
 {
   "common": {
     "name": "solaredge-modbus",
-    "version": "0.6.2",
+    "version": "0.6.3",
     "news": {
+      "0.6.3": {
+        "en": "treat OutOfSync as a protocol-fatal error: abort the cycle, discard the partial buffer and reconnect instead of skipping every remaining block and publishing mixed data (#33)",
+        "de": "OutOfSync als fatalen Protokollfehler behandeln: Zyklus abbrechen, Teilpuffer verwerfen und neu verbinden, statt alle verbleibenden Bloecke zu ueberspringen und gemischte Daten zu veroeffentlichen (#33)"
+      },
       "0.6.2": {
         "en": "fix shutdown during in-flight Modbus I/O: close cancels pending connects/requests and inter-request pauses immediately, preserves jsmodbus close cleanup, no new unload timer, no post-shutdown backoff or state writes (#31)",
         "de": "Shutdown waehrend laufender Modbus-I/O korrigiert: close() bricht ausstehende Verbindungen, Registeranfragen und Kommunikationspausen sofort ab, jsmodbus-Close-Cleanup bleibt erhalten, kein neuer Unload-Timer, kein Backoff und keine State-Schreibzugriffe nach dem Shutdown (#31)"
@@ -35,10 +39,6 @@
       "0.4.1": {
         "en": "fix: write every state once after the first poll, including values that are 0 from the start (they stayed empty before)",
         "de": "Fix: nach dem ersten Abfragezyklus alle Datenpunkte einmal schreiben, auch wenn sie von Anfang an 0 sind (blieben bisher leer)"
-      },
-      "0.4.0": {
-        "en": "deep audit with address-by-address comparison against an independent implementation\nnew states: full meter identification (option, version, serial, address, DID, block length), battery sunspec DID and event logs\nfix 64 bit writes (javascript shift no-op); write path now covered by a modbus test server",
-        "de": "Tiefen-Audit mit adressweisem Vergleich gegen eine unabhaengige Implementierung\nNeue Datenpunkte: vollstaendige Meter-Identifikation (Option, Version, Seriennummer, Adresse, DID, Blocklaenge), Batterie-SunSpec-DID und Ereignis-Logs\n64-bit-Schreiben korrigiert (JavaScript-Shift war ein No-Op); Schreibpfad jetzt durch einen Modbus-Testserver abgedeckt"
       }
     },
     "titleLang": {
