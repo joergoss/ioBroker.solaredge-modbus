@@ -1,8 +1,12 @@
 {
   "common": {
     "name": "solaredge-modbus",
-    "version": "0.6.5",
+    "version": "0.6.6",
     "news": {
+      "0.6.6": {
+        "en": "serialize device detection, polling and control writes on the shared Modbus session; cancel queued operations on close and preserve reconnects (#35)",
+        "de": "Geraeteerkennung, Polling und Control-Writes auf der gemeinsamen Modbus-Session serialisieren, wartende Operationen bei close() verwerfen und anschliessende Reconnects ermoeglichen (#35)"
+      },
       "0.6.5": {
         "en": "recreate model metadata for legacy states without objects and apply unavailable marking also in the count fallback (#34)",
         "de": "Fehlende Objekt-Metadaten aus dem Modell neu anlegen und States auch im meter_count/battery_count-Fallback als nicht verfuegbar kennzeichnen (#34)"
@@ -35,10 +39,6 @@
       "0.6.0": {
         "en": "onUnload now waits for an in-flight poll cycle before closing (the remaining source of \"DB closed\" errors in #2)\nremoved unused Victron-specific helpers from solaredgeUtil",
         "de": "onUnload wartet jetzt auf einen laufenden Abfragezyklus vor dem Schliessen (die verbleibende Ursache der \"DB closed\"-Fehler in #2)\nUngenutzte Victron-Hilfsfunktionen aus solaredgeUtil entfernt"
-      },
-      "0.5.0": {
-        "en": "meets the ioBroker repository requirements (official repochecker): current js-controller and admin dependencies, framework timers, compact-mode safe, node 26 in CI, trusted publishing for npm, release tooling, complete i18n files, dependabot hardening",
-        "de": "Erfuellt die ioBroker-Vorgaben (offizieller Repochecker): aktuelle js-controller- und admin-Abhaengigkeiten, Framework-Timer, compact-mode-sicher, Node 26 in der CI, Trusted Publishing fuer npm, Release-Werkzeuge, vollstaendige i18n-Dateien, Dependabot-Haertung"
       }
     },
     "titleLang": {

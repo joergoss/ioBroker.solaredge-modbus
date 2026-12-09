@@ -78,6 +78,9 @@ extend data model with states
 
 ### 0.0.2 (2022-02-17)
 * (joergoss) initial release
+## 0.6.1 (2026-12-05)
+* (joergoss) add correctly spelled `control.remote_control_discharge_limit`; keep `control.remote_control_dicharge_limit` as a deprecated read/write alias (#27)
+
 ## 0.6.0 (2026-11-22)
 * (joergoss) onUnload waits for an in-flight poll cycle before closing (the remaining source of "DB closed" errors in #2)
 * (joergoss) removed unused Victron-specific helpers from solaredgeUtil

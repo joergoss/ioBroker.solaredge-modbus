@@ -154,7 +154,7 @@ The ioBroker.admin interface will then be available at http://localhost:9981/
 Please refer to the [`dev-server` documentation](https://github.com/ioBroker/dev-server#command-line) for more details.
 
 ## Changelog
-### **WORK IN PROGRESS**
+### 0.6.6 (2026-12-09)
 * (joergoss) serialize device detection, polling and control writes on the shared Modbus session; cancel queued operations on close and preserve reconnects (#35)
 
 ### 0.6.5 (2026-12-09)
@@ -168,9 +168,6 @@ Please refer to the [`dev-server` documentation](https://github.com/ioBroker/dev
 
 ### 0.6.2 (2026-12-06)
 * (joergoss) fix shutdown during in-flight Modbus I/O: close cancels pending connects/requests and inter-request pauses immediately, preserves jsmodbus close cleanup, no new unload timer, no post-shutdown backoff or state writes (#31)
-
-### 0.6.1 (2026-12-05)
-* (joergoss) add correctly spelled `control.remote_control_discharge_limit`; keep `control.remote_control_dicharge_limit` as a deprecated read/write alias (#27)
 
 For older entries see [CHANGELOG_OLD.md](CHANGELOG_OLD.md).
 
