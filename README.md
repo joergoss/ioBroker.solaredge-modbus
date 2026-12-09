@@ -154,6 +154,9 @@ The ioBroker.admin interface will then be available at http://localhost:9981/
 Please refer to the [`dev-server` documentation](https://github.com/ioBroker/dev-server#command-line) for more details.
 
 ## Changelog
+### **WORK IN PROGRESS**
+* (joergoss) serialize device detection, polling and control writes on the shared Modbus session; cancel queued operations on close and preserve reconnects (#35)
+
 ### 0.6.5 (2026-12-09)
 * (joergoss) recreate model metadata for legacy states without objects and apply unavailable marking also in the count fallback (#34)
 
