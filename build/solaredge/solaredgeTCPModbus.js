@@ -91,6 +91,8 @@ class SolaredgeTCPModbus {
         this.closeRequested = false;
         this.pendingRequestRejects = new Set();
         this.pendingSleepRejects = new Map();
+        this.operationChain = Promise.resolve();
+        this.closeGeneration = 0;
         /** When enabled, every polled block is logged as raw hex for bug reports. */
         this.logRawRegisters = false;
         /** Blocks that failed in the current/most recent poll cycle. */
@@ -135,6 +137,23 @@ class SolaredgeTCPModbus {
             throw new ConnectionClosedError();
         }
     }
+    /** Serializes poll cycles, detection and all writes sharing socket and buffer. */
+    async runExclusive(operation) {
+        const previous = this.operationChain;
+        let release;
+        this.operationChain = new Promise(resolve => { release = resolve; });
+        const generationAtStart = this.closeGeneration;
+        try {
+            await previous;
+            if (generationAtStart !== this.closeGeneration) {
+                throw new ConnectionClosedError();
+            }
+            return await operation();
+        }
+        finally {
+            release();
+        }
+    }
     async updateSolaredgeData(hr) {
         const tmd = hr;
         for (const [name, value] of Object.entries(this.SolaredgeData)) {
@@ -157,6 +176,9 @@ class SolaredgeTCPModbus {
         }
     }
     async readAndWrite(adapterConfig) {
+        return this.runExclusive(() => this.readAndWriteExclusive(adapterConfig));
+    }
+    async readAndWriteExclusive(adapterConfig) {
         const config = (0, connectionPolicy_1.withConnectionDefaults)(adapterConfig);
         this.logRawRegisters = adapterConfig.log_raw_registers === true;
         this.lastPollFailedBlocks.clear();
@@ -211,10 +233,13 @@ class SolaredgeTCPModbus {
     }
     /**
      * Reads the identification block of every possible slot and decides which
-     * devices really exist. Only reads; never writes. Detection runs once at
-     * startup - after changing the wiring, restart the instance.
+     * devices really exist. Only reads; never writes. Periodic detection is
+     * serialized with polling and control writes on the shared session.
      */
     async detectDevices(adapterConfig) {
+        return this.runExclusive(() => this.detectDevicesExclusive(adapterConfig));
+    }
+    async detectDevicesExclusive(adapterConfig) {
         const config = (0, connectionPolicy_1.withConnectionDefaults)(adapterConfig);
         const client = await this.ensureConnected(config);
         this.throwIfCloseRequested();
@@ -412,6 +437,7 @@ class SolaredgeTCPModbus {
      * The next poll cycle transparently opens a fresh connection.
      */
     close() {
+        this.closeGeneration++;
         this.closeRequested = true;
         const socket = this.socket;
         this.socket = undefined;

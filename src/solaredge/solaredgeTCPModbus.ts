@@ -92,6 +92,8 @@ export class SolaredgeTCPModbus {
 	private pendingConnectionReject?: (reason: ConnectionClosedError) => void
 	private pendingRequestRejects = new Set<(reason: ConnectionClosedError) => void>()
 	private pendingSleepRejects = new Map<(reason: ConnectionClosedError) => void, NodeJS.Timeout>()
+	private operationChain: Promise<void> = Promise.resolve()
+	private closeGeneration = 0
 
 	/** When enabled, every polled block is logged as raw hex for bug reports. */
 	private logRawRegisters = false
@@ -148,6 +150,23 @@ export class SolaredgeTCPModbus {
 		}
 	}
 
+	/** Serializes poll cycles, detection and all writes sharing socket and buffer. */
+	private async runExclusive<T>(operation: () => Promise<T>): Promise<T> {
+		const previous = this.operationChain
+		let release!: () => void
+		this.operationChain = new Promise<void>(resolve => { release = resolve })
+		const generationAtStart = this.closeGeneration
+		try {
+			await previous
+			if (generationAtStart !== this.closeGeneration) {
+				throw new ConnectionClosedError()
+			}
+			return await operation()
+		} finally {
+			release()
+		}
+	}
+
 	async updateSolaredgeData(hr: SolaredgeHoldingRegister): Promise<void> {
 		const tmd = hr as Buffer;
 
@@ -172,6 +191,10 @@ export class SolaredgeTCPModbus {
 	}
 
 	async readAndWrite(adapterConfig: ioBroker.AdapterConfig): Promise<void> {
+		return this.runExclusive(() => this.readAndWriteExclusive(adapterConfig))
+	}
+
+	private async readAndWriteExclusive(adapterConfig: ioBroker.AdapterConfig): Promise<void> {
 		const config = withConnectionDefaults(adapterConfig)
 		this.logRawRegisters = adapterConfig.log_raw_registers === true
 		this.lastPollFailedBlocks.clear()
@@ -231,10 +254,14 @@ export class SolaredgeTCPModbus {
 
 	/**
 	 * Reads the identification block of every possible slot and decides which
-	 * devices really exist. Only reads; never writes. Detection runs once at
-	 * startup - after changing the wiring, restart the instance.
+	 * devices really exist. Only reads; never writes. Periodic detection is
+	 * serialized with polling and control writes on the shared session.
 	 */
 	async detectDevices(adapterConfig: ioBroker.AdapterConfig): Promise<DetectedDevices> {
+		return this.runExclusive(() => this.detectDevicesExclusive(adapterConfig))
+	}
+
+	private async detectDevicesExclusive(adapterConfig: ioBroker.AdapterConfig): Promise<DetectedDevices> {
 		const config = withConnectionDefaults(adapterConfig)
 		const client = await this.ensureConnected(config)
 		this.throwIfCloseRequested()
@@ -439,6 +466,7 @@ export class SolaredgeTCPModbus {
 	 * The next poll cycle transparently opens a fresh connection.
 	 */
 	close(): void {
+		this.closeGeneration++
 		this.closeRequested = true
 		const socket = this.socket
 		this.socket = undefined

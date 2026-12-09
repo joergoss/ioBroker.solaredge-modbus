@@ -15,12 +15,18 @@ class TestModbusServer {
 	server: net.Server;
 	connections = 0;
 	requests: Array<{ start: number; length: number }> = [];
+	/** shared arrival order of reads and writes */
+	operations: string[] = [];
 	/** recorded write multiple registers (0x10) calls, in arrival order */
 	writes: Array<{ start: number; count: number; hex: string }> = [];
 	/** behaviour per start address, everything else answers normally */
 	behaviour = new Map<number, ServerMode>();
 	/** optional real captured payload per start address (identification blocks) */
 	capture = new Map<number, Buffer>();
+	/** optional response delays to expose concurrent operations */
+	delayByStart = new Map<number, number>();
+	requestsInFlight = 0;
+	maxRequestsInFlight = 0;
 	port = 0;
 
 	constructor() {
@@ -42,46 +48,68 @@ class TestModbusServer {
 					const count = frame.readUInt16BE(10);
 					if (fn === 0x10) {
 						// write multiple registers: record and acknowledge
+						this.operations.push(`write:0x${start.toString(16)}`);
 						const byteCount = frame.readUInt8(12);
 						const data = frame.subarray(13, 13 + byteCount);
 						this.writes.push({ start, count, hex: data.toString("hex") });
-						const pdu = Buffer.alloc(5);
-						pdu.writeUInt8(0x10, 0);
-						pdu.writeUInt16BE(start, 1);
-						pdu.writeUInt16BE(count, 3);
-						const responseTid = (this.behaviour.get(start) ?? "normal") === "outofsync" ? (tid + 1) & 0xFFFF : tid;
-						socket.write(this.frame(responseTid, unit, pdu));
+						this.requestsInFlight++;
+						this.maxRequestsInFlight = Math.max(this.maxRequestsInFlight, this.requestsInFlight);
+						const respond = () => {
+							this.requestsInFlight--;
+							const pdu = Buffer.alloc(5);
+							pdu.writeUInt8(0x10, 0);
+							pdu.writeUInt16BE(start, 1);
+							pdu.writeUInt16BE(count, 3);
+							const responseTid = (this.behaviour.get(start) ?? "normal") === "outofsync" ? (tid + 1) & 0xFFFF : tid;
+							socket.write(this.frame(responseTid, unit, pdu));
+						};
+						const delay = this.delayByStart.get(start) ?? 0;
+						if (delay > 0) {
+							setTimeout(respond, delay);
+						} else {
+							respond();
+						}
 						continue;
 					}
 					this.requests.push({ start, length: count });
+					this.operations.push(`read:0x${start.toString(16)}`);
+					this.requestsInFlight++;
+					this.maxRequestsInFlight = Math.max(this.maxRequestsInFlight, this.requestsInFlight);
 					const mode = this.behaviour.get(start) ?? "normal";
 					if (mode === "silent") {
 						continue; // never answer -> client must time out
 					}
-					if (mode === "outofsync") {
-						// Valid frame, but the transaction id belongs to a different
-						// request. jsmodbus rejects this as OutOfSync.
-						const data = Buffer.alloc(count * 2);
-						socket.write(this.frame((tid + 1) & 0xFFFF, unit, Buffer.concat([Buffer.from([0x03, count * 2]), data])));
-						continue;
-					}
-					if (mode === "exception") {
-						const pdu = Buffer.from([0x83, 0x02]); // illegal data address
-						socket.write(this.frame(tid, unit, pdu));
-						continue;
-					}
-					// always answer with the requested number of registers; captured
-					// identification data is padded with zeros for longer blocks
-					const data = Buffer.alloc(count * 2);
-					const captured = this.capture.get(start);
-					if (captured) {
-						captured.copy(data, 0, 0, Math.min(captured.length, data.length));
-					} else {
-						for (let i = 0; i < count; i++) {
-							data.writeUInt16BE((start + i) & 0xFFFF, i * 2);
+					const respond = () => {
+						this.requestsInFlight--;
+						if (mode === "outofsync") {
+							// Valid frame, but the transaction id belongs to a different
+							// request. jsmodbus rejects this as OutOfSync.
+							const data = Buffer.alloc(count * 2);
+							socket.write(this.frame((tid + 1) & 0xFFFF, unit, Buffer.concat([Buffer.from([0x03, count * 2]), data])));
+						} else if (mode === "exception") {
+							const pdu = Buffer.from([0x83, 0x02]); // illegal data address
+							socket.write(this.frame(tid, unit, pdu));
+						} else {
+							// always answer with the requested number of registers; captured
+							// identification data is padded with zeros for longer blocks
+							const data = Buffer.alloc(count * 2);
+							const captured = this.capture.get(start);
+							if (captured) {
+								captured.copy(data, 0, 0, Math.min(captured.length, data.length));
+							} else {
+								for (let i = 0; i < count; i++) {
+									data.writeUInt16BE((start + i) & 0xFFFF, i * 2);
+								}
+							}
+							socket.write(this.frame(tid, unit, Buffer.concat([Buffer.from([0x03, count * 2]), data])));
 						}
+					};
+					const delay = this.delayByStart.get(start) ?? 0;
+					if (delay > 0) {
+						setTimeout(respond, delay);
+					} else {
+						respond();
 					}
-					socket.write(this.frame(tid, unit, Buffer.concat([Buffer.from([0x03, count * 2]), data])));
 				}
 			});
 		});
@@ -344,6 +372,54 @@ describe("SolaredgeTCPModbus persistent connection (issue #13)", () => {
 
 		server.behaviour.set(0xE004, "normal");
 		await adapter.readAndWrite(config(server.port));
+		expect(server.connections).to.equal(2);
+	});
+
+	it("serializes detection, polling and control writes on the shared session (issue #35)", async () => {
+		for (const block of Object.values(identificationCapture.blocks)) {
+			server.capture.set(block.start, Buffer.from(block.hex, "hex"));
+		}
+		server.delayByStart.set(0xE100, 50);
+		server.delayByStart.set(0xE004, 50);
+		server.delayByStart.set(0, 50);
+		adapter.sendHoldingRegisterQueue.push({ register: 0xE004, value: Buffer.from([0x00, 0x01]) });
+		adapter.sendHoldingRegisterQueue.push({ register: 0xE005, value: Buffer.from([0x00, 0x02]) });
+
+		const [detected] = await Promise.all([
+			adapter.detectDevices(config(server.port)),
+			adapter.readAndWrite(config(server.port)),
+		]);
+
+		expect(server.maxRequestsInFlight, "no read or write may overlap another operation").to.equal(1);
+		expect(server.operations.slice(0, 8), "detection, writes and polling remain atomic and ordered").to.deep.equal([
+			"read:0xe100", "read:0xe200", "read:0x9cbb", "read:0x9d69", "read:0x9e17",
+			"write:0xe004", "write:0xe005", "read:0x0",
+		]);
+		expect(server.writes.map(write => write.start), "control writes retain FIFO order").to.deep.equal([0xE004, 0xE005]);
+		expect(detected.batteries, "poll data must not corrupt detection via the shared buffer").to.deep.equal([1]);
+		expect(detected.meters).to.deep.equal([1]);
+	});
+
+	it("rejects operations queued before close and allows a fresh reconnect (issue #35)", async () => {
+		server.behaviour.set(0, "silent");
+		const slowConfig = config(server.port);
+		slowConfig.connection_timeout = 5000;
+		let pollError: unknown;
+		let detectionError: unknown;
+		const polling = adapter.readAndWrite(slowConfig).catch(e => { pollError = e; });
+		await waitFor(() => server.requests.some(request => request.start === 0), "the silent poll");
+		const detecting = adapter.detectDevices(config(server.port)).catch(e => { detectionError = e; });
+
+		adapter.close();
+		await Promise.all([polling, detecting]);
+
+		expect(pollError).to.be.instanceOf(ConnectionClosedError);
+		expect(detectionError).to.be.instanceOf(ConnectionClosedError);
+		expect(server.requests.some(request => request.start === 0xE100), "a queued detection must not start after close").to.be.false;
+
+		server.behaviour.set(0, "normal");
+		await adapter.readAndWrite(config(server.port));
+		expect(adapter.isConnected()).to.be.true;
 		expect(server.connections).to.equal(2);
 	});
 
