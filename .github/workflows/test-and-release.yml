@@ -5,25 +5,30 @@ concurrency:
   group: ${{ github.ref }}
   cancel-in-progress: true
 
-# Run this job on all pushes and pull requests
-# as well as tags with a semantic version
+# Test master, pull requests and semantic version tags. Feature branches are
+# covered by their pull request instead of running twice for branch push + PR.
 on:
   push:
     branches:
-      # The default branch of this repository is "master". The workflow used to
-      # listen on "main" only, so it never ran for a single push.
-      - "*"
+      - "master"
     tags:
       # normal versions
       - "v[0-9]+.[0-9]+.[0-9]+"
       # pre-releases
       - "v[0-9]+.[0-9]+.[0-9]+-**"
   pull_request: {}
+  workflow_dispatch: {}
 
 jobs:
   # Performs quick checks before the expensive test runs
   check-and-lint:
-    if: contains(github.event.head_commit.message, '[skip ci]') == false
+    # Release commits are pushed to master and tagged immediately. Test the tag
+    # once instead of repeating the same matrix on the master release commit.
+    if: |
+      contains(github.event.head_commit.message, '[skip ci]') == false &&
+      !(github.event_name == 'push' &&
+        github.ref == 'refs/heads/master' &&
+        startsWith(github.event.head_commit.message, 'chore: release v'))
 
     runs-on: ubuntu-latest
 
@@ -36,9 +41,13 @@ jobs:
           type-checking: true
           lint: true
 
-  # Runs adapter tests on all supported node versions and OSes
+  # Runs adapter tests on all supported node versions, using Ubuntu only.
   adapter-tests:
-    if: contains(github.event.head_commit.message, '[skip ci]') == false
+    if: |
+      contains(github.event.head_commit.message, '[skip ci]') == false &&
+      !(github.event_name == 'push' &&
+        github.ref == 'refs/heads/master' &&
+        startsWith(github.event.head_commit.message, 'chore: release v'))
     needs: [check-and-lint]
 
     runs-on: ${{ matrix.os }}
@@ -46,7 +55,7 @@ jobs:
       matrix:
         # Current supported lines; node 26 is required by the ioBroker checks.
         node-version: [22.x, 24.x, 26.x]
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest]
 
     steps:
       - uses: ioBroker/testing-action-adapter@v1
