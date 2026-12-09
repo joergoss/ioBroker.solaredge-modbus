@@ -154,7 +154,7 @@ The ioBroker.admin interface will then be available at http://localhost:9981/
 Please refer to the [`dev-server` documentation](https://github.com/ioBroker/dev-server#command-line) for more details.
 
 ## Changelog
-### **WORK IN PROGRESS**
+### 0.6.5 (2026-12-09)
 * (joergoss) recreate model metadata for legacy states without objects and apply unavailable marking also in the count fallback (#34)
 
 ### 0.6.4 (2026-12-06)
@@ -168,10 +168,6 @@ Please refer to the [`dev-server` documentation](https://github.com/ioBroker/dev
 
 ### 0.6.1 (2026-12-05)
 * (joergoss) add correctly spelled `control.remote_control_discharge_limit`; keep `control.remote_control_dicharge_limit` as a deprecated read/write alias (#27)
-
-### 0.6.0 (2026-11-22)
-* (joergoss) onUnload waits for an in-flight poll cycle before closing (the remaining source of "DB closed" errors in #2)
-* (joergoss) removed unused Victron-specific helpers from solaredgeUtil
 
 For older entries see [CHANGELOG_OLD.md](CHANGELOG_OLD.md).
 
