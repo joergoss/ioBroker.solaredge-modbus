@@ -17,7 +17,7 @@
     "url": "https://github.com/joergoss/ioBroker.solaredge-modbus"
   },
   "dependencies": {
-    "@iobroker/adapter-core": "^3.4.3",
+    "@iobroker/adapter-core": "^3.6.0",
     "jsmodbus": "^5.0.0"
   },
   "devDependencies": {
